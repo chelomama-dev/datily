@@ -1,0 +1,39 @@
+name: Garmin Daily Sync
+
+on:
+  schedule:
+    # Runs daily at 06:00 and 20:00 UTC (free and unlimited on public repos)
+    - cron: "0 6,20 * * *"
+  workflow_dispatch:
+    inputs:
+      activity_limit:
+        description: "Maximum number of recent activities to check"
+        required: false
+        default: "20"
+      health_days:
+        description: "Recent days of daily health data to refresh"
+        required: false
+        default: "7"
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Datily API Sync
+        env:
+          API_BASE_URL: ${{ secrets.API_BASE_URL }}
+          SYNC_SECRET: ${{ secrets.SYNC_SECRET }}
+          ACTIVITY_LIMIT: ${{ github.event.inputs.activity_limit || '20' }}
+          HEALTH_DAYS: ${{ github.event.inputs.health_days || '7' }}
+        run: |
+          if [ -z "$API_BASE_URL" ]; then
+            echo "ERROR: Configure the API_BASE_URL secret in GitHub Actions."
+            exit 1
+          fi
+
+          curl --fail --show-error --silent \
+            --max-time 180 \
+            -X POST "${API_BASE_URL}/api/sync?activityLimit=${ACTIVITY_LIMIT}&healthDays=${HEALTH_DAYS}" \
+            -H "X-Sync-Secret: ${SYNC_SECRET}" \
+            -H "Content-Type: application/json"
+          echo ""

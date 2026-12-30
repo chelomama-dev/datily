@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <RootNamespace>Datily.Api</RootNamespace>
+    <UserSecretsId>datily-api-0561e5d9-5a13-40ee-924a-9125ec65f04e</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Datily.Application\Datily.Application.csproj" />
+    <ProjectReference Include="..\Datily.Domain\Datily.Domain.csproj" />
+    <ProjectReference Include="..\Datily.Infrastructure\Datily.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>

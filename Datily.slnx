@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Datily.Domain/Datily.Domain.csproj" />
+    <Project Path="src/Datily.Application/Datily.Application.csproj" />
+    <Project Path="src/Datily.Infrastructure/Datily.Infrastructure.csproj" />
+    <Project Path="src/Datily.Api/Datily.Api.csproj" />
+  </Folder>
+</Solution>

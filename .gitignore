@@ -1,0 +1,57 @@
+# Environment & Secrets (never commit to this public repo)
+.env
+.env.*
+secrets.json
+*.pem
+*.key
+appsettings.Development.json
+
+# Personal Garmin data exports (never commit raw personal telemetry)
+*.fit
+*.FIT
+*.gpx
+*.tcx
+
+# .NET build outputs & user files
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Rr]elease/
+[Ll]og/
+[Ll]ogs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+artifacts/
+publish/
+[Tt]est[Rr]esult*/
+coverage*.json
+coverage*.xml
+coverage*.info
+
+# Node / Vite / Frontend
+node_modules/
+dist/
+.vite/
+*.local
+
+# Tauri / Rust
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+
+# IDEs & Editors
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+*.swp
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
