@@ -39,6 +39,7 @@ app.MapGet("/health", () => Results.Ok(new
     service = "Datily.Api",
     garminConfigured = !string.IsNullOrWhiteSpace(options.GarminPersonalApiKey),
     dbConfigured = !string.IsNullOrWhiteSpace(options.DatabaseUrl),
+    storageConfigured = !string.IsNullOrWhiteSpace(options.SupabaseUrl) && !string.IsNullOrWhiteSpace(options.SupabaseServiceRoleKey),
     timestamp = DateTimeOffset.UtcNow
 }));
 

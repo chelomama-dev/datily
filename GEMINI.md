@@ -54,8 +54,6 @@ Run the ones for what you touched before committing.
 Delete an item when it ships.
 
 **Next: Phase 1 & 2 — Core Running ("Replace Strava Premium")**
-- Connect live Supabase instance and verify first end-to-end sync with Garmin Personal API
-- Store raw `.FIT` files in Supabase Storage during sync
 - Activity detail screen in `desktop/`: interactive GPS map colored by pace/HR, synchronized pace/HR/altitude/cadence charts, laps/splits table, and HR/pace zones
 - Interactive Fitness / Fatigue / Form (`CTL` / `ATL` / `TSB`) chart
 - Shoe / gear tracking UI (assign shoes to runs, mileage alerts)

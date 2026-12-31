@@ -13,13 +13,40 @@ public sealed class PostgresDatilyRepository(DbConnectionFactory dbFactory) : ID
         return (await conn.QueryAsync<string>("SELECT garmin_activity_id FROM activities;")).ToHashSet();
     }
 
+    public async Task<IReadOnlyList<(Guid Id, string GarminActivityId, DateTimeOffset StartedAt)>> GetActivitiesMissingFitStorageAsync(int limit, CancellationToken ct = default)
+    {
+        await using var conn = await dbFactory.OpenConnectionAsync(ct);
+        var rows = await conn.QueryAsync<(Guid Id, string GarminActivityId, DateTime StartedAt)>("""
+            SELECT id, garmin_activity_id, started_at
+            FROM activities
+            WHERE fit_storage_path IS NULL
+            ORDER BY started_at DESC
+            LIMIT @Limit;
+            """, new { Limit = Math.Clamp(limit, 1, 200) });
+
+        return rows
+            .Select(r => (r.Id, r.GarminActivityId, new DateTimeOffset(DateTime.SpecifyKind(r.StartedAt, DateTimeKind.Utc))))
+            .ToList();
+    }
+
+    public async Task UpdateFitStoragePathAsync(Guid activityId, string fitStoragePath, CancellationToken ct = default)
+    {
+        await using var conn = await dbFactory.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync("""
+            UPDATE activities
+            SET fit_storage_path = @FitStoragePath,
+                updated_at = NOW()
+            WHERE id = @ActivityId;
+            """, new { ActivityId = activityId, FitStoragePath = fitStoragePath });
+    }
+
     public async Task<Guid?> GetDefaultGearIdAsync(CancellationToken ct = default)
     {
         await using var conn = await dbFactory.OpenConnectionAsync(ct);
         return await conn.QueryFirstOrDefaultAsync<Guid?>("SELECT id FROM gear WHERE is_default = TRUE AND retired = FALSE LIMIT 1;");
     }
 
-    public async Task PersistActivityAsync(string garminActivityId, string name, ParsedFitActivity parsed, Guid? gearId, CancellationToken ct = default)
+    public async Task PersistActivityAsync(string garminActivityId, string name, ParsedFitActivity parsed, Guid? gearId, string? fitStoragePath = null, CancellationToken ct = default)
     {
         await using var conn = await dbFactory.OpenConnectionAsync(ct);
 
@@ -30,7 +57,7 @@ public sealed class PostgresDatilyRepository(DbConnectionFactory dbFactory) : ID
                 elevation_gain_meters, elevation_loss_meters,
                 avg_pace_sec_per_km, gap_sec_per_km,
                 avg_hr, max_hr, avg_cadence, avg_power_watts, calories,
-                trimp, aerobic_decoupling_pct, gear_id, start_lat, start_lon
+                trimp, aerobic_decoupling_pct, gear_id, fit_storage_path, start_lat, start_lon
             )
             VALUES (
                 @GarminActivityId, @Name, @SportType, @StartedAt,
@@ -38,7 +65,7 @@ public sealed class PostgresDatilyRepository(DbConnectionFactory dbFactory) : ID
                 @ElevationGainMeters, @ElevationLossMeters,
                 @AvgPaceSecPerKm, @GapSecPerKm,
                 @AvgHr, @MaxHr, @AvgCadence, @AvgPowerWatts, @Calories,
-                @Trimp, @AerobicDecouplingPct, @GearId, @StartLat, @StartLon
+                @Trimp, @AerobicDecouplingPct, @GearId, @FitStoragePath, @StartLat, @StartLon
             )
             ON CONFLICT (garmin_activity_id) DO NOTHING
             RETURNING id;
@@ -63,6 +90,7 @@ public sealed class PostgresDatilyRepository(DbConnectionFactory dbFactory) : ID
             parsed.Trimp,
             parsed.AerobicDecouplingPct,
             GearId = gearId,
+            FitStoragePath = fitStoragePath,
             parsed.StartLat,
             parsed.StartLon
         });
@@ -198,7 +226,7 @@ public sealed class PostgresDatilyRepository(DbConnectionFactory dbFactory) : ID
     {
         await using var conn = await dbFactory.OpenConnectionAsync(ct);
 
-        var rows = (await conn.QueryAsync<(DateTime Day, double TotalTrimp)>("""
+        var rows = (await conn.QueryAsync<(DateOnly Day, double TotalTrimp)>("""
             SELECT DATE(started_at AT TIME ZONE 'UTC') AS day,
                    COALESCE(SUM(trimp), 0) AS total_trimp
             FROM activities
@@ -209,8 +237,8 @@ public sealed class PostgresDatilyRepository(DbConnectionFactory dbFactory) : ID
 
         if (rows.Count == 0) return 0;
 
-        var trimpByDay = rows.ToDictionary(r => DateOnly.FromDateTime(r.Day), r => r.TotalTrimp);
-        var startDay = DateOnly.FromDateTime(rows.First().Day);
+        var trimpByDay = rows.ToDictionary(r => r.Day, r => r.TotalTrimp);
+        var startDay = rows.First().Day;
         var endDay = DateOnly.FromDateTime(DateTime.UtcNow);
 
         double ctl = 0;

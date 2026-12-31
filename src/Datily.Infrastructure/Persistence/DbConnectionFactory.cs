@@ -12,7 +12,7 @@ public sealed class DbConnectionFactory(DatilyOptions options)
             throw new InvalidOperationException("DATABASE_URL is not configured.");
         }
 
-        var conn = new NpgsqlConnection(options.DatabaseUrl);
+        var conn = new NpgsqlConnection(PostgresConnectionString.Normalize(options.DatabaseUrl));
         await conn.OpenAsync(ct);
         return conn;
     }

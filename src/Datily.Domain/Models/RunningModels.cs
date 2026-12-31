@@ -26,7 +26,13 @@ public sealed record ActivitySummary(
     Guid? GearId,
     double? StartLat,
     double? StartLon
-);
+)
+{
+    private ActivitySummary() : this(
+        default, string.Empty, string.Empty, string.Empty, null, default,
+        0, 0, 0, null, null, null, null, null, null, null, null, null,
+        null, null, null, null, null, null, null) { }
+}
 
 public sealed record ActivityLap(
     int LapIndex,
@@ -37,7 +43,10 @@ public sealed record ActivityLap(
     int? MaxHr,
     int? AvgCadence,
     double? ElevationGainMeters
-);
+)
+{
+    private ActivityLap() : this(0, 0, 0, null, null, null, null, null) { }
+}
 
 public sealed record ActivityBestEffort(
     string EffortName,
@@ -45,7 +54,10 @@ public sealed record ActivityBestEffort(
     double ElapsedSeconds,
     int? AvgHr,
     DateTimeOffset AchievedAt
-);
+)
+{
+    private ActivityBestEffort() : this(string.Empty, 0, 0, null, default) { }
+}
 
 public sealed record ActivityStreamData(
     int SampleCount,

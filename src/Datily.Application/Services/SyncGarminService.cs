@@ -8,6 +8,7 @@ public sealed class SyncGarminService(
     IDatilyRepository repository,
     IGarminPersonalApiClient garmin,
     IFitFileParser fitParser,
+    IFitStorageService fitStorage,
     ILogger<SyncGarminService> logger)
 {
     public async Task<SyncResult> RunIncrementalSyncAsync(int activityLimit = 20, int healthDays = 7, CancellationToken ct = default)
@@ -35,12 +36,39 @@ public sealed class SyncGarminService(
                 {
                     var fitBytes = await garmin.DownloadOriginalFitAsync(idStr, ct);
                     var parsed = fitParser.Parse(fitBytes);
-                    await repository.PersistActivityAsync(idStr, item.Name, parsed, defaultGearId, ct);
+                    string? fitStoragePath = null;
+                    if (fitStorage.IsConfigured)
+                    {
+                        fitStoragePath = await fitStorage.UploadFitAsync(idStr, parsed.StartedAt, fitBytes, ct);
+                    }
+
+                    await repository.PersistActivityAsync(idStr, item.Name, parsed, defaultGearId, fitStoragePath, ct);
                     importedActivities++;
                 }
                 catch (Exception ex)
                 {
                     logger.LogError(ex, "Failed to import Garmin activity {ActivityId}", idStr);
+                }
+            }
+
+            if (fitStorage.IsConfigured)
+            {
+                var missingFit = await repository.GetActivitiesMissingFitStorageAsync(activityLimit, ct);
+                foreach (var activity in missingFit)
+                {
+                    try
+                    {
+                        var fitBytes = await garmin.DownloadOriginalFitAsync(activity.GarminActivityId, ct);
+                        var path = await fitStorage.UploadFitAsync(activity.GarminActivityId, activity.StartedAt, fitBytes, ct);
+                        if (!string.IsNullOrWhiteSpace(path))
+                        {
+                            await repository.UpdateFitStoragePathAsync(activity.Id, path, ct);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogWarning(ex, "Failed to backfill FIT storage for activity {ActivityId}", activity.GarminActivityId);
+                    }
                 }
             }
 

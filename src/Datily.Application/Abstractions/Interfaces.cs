@@ -20,11 +20,19 @@ public interface IFitFileParser
     ParsedFitActivity Parse(byte[] fitBytes);
 }
 
+public interface IFitStorageService
+{
+    bool IsConfigured { get; }
+    Task<string?> UploadFitAsync(string garminActivityId, DateTimeOffset startedAt, byte[] fitBytes, CancellationToken ct = default);
+}
+
 public interface IDatilyRepository
 {
     Task<HashSet<string>> GetImportedGarminActivityIdsAsync(CancellationToken ct = default);
+    Task<IReadOnlyList<(Guid Id, string GarminActivityId, DateTimeOffset StartedAt)>> GetActivitiesMissingFitStorageAsync(int limit, CancellationToken ct = default);
     Task<Guid?> GetDefaultGearIdAsync(CancellationToken ct = default);
-    Task PersistActivityAsync(string garminActivityId, string name, ParsedFitActivity parsed, Guid? gearId, CancellationToken ct = default);
+    Task PersistActivityAsync(string garminActivityId, string name, ParsedFitActivity parsed, Guid? gearId, string? fitStoragePath = null, CancellationToken ct = default);
+    Task UpdateFitStoragePathAsync(Guid activityId, string fitStoragePath, CancellationToken ct = default);
     Task UpsertDailyHealthAsync(DailyHealth health, string? rawPayloadJson, CancellationToken ct = default);
     Task<int> RecalculateTrainingLoadAsync(CancellationToken ct = default);
     Task RecordSyncSuccessAsync(CancellationToken ct = default);
