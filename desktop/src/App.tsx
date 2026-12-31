@@ -1,39 +1,64 @@
 import { useEffect, useState } from "react";
 import {
   ActivitySummary,
-  DailyHealthRow,
+  AthleteHeartRateProfile,
+  GearItem,
   HealthStatus,
+  RaceGoalProgress,
   TrainingLoadPoint,
   fetchActivities,
   fetchApiHealth,
-  fetchDailyHealth,
+  fetchGear,
+  fetchHrProfile,
+  fetchRaceGoals,
   fetchTrainingLoad,
-  formatDuration,
-  formatPace,
   triggerSync
 } from "./api";
+import { ActivitiesView } from "./components/ActivitiesView";
+import { ActivityDetailView } from "./components/ActivityDetailView";
+import { ProgressView } from "./components/ProgressView";
+import { TodayView } from "./components/TodayView";
+
+type Tab = "today" | "activities" | "progress";
+
+const PAGE_SIZE = 40;
 
 export default function App() {
+  const [tab, setTab] = useState<Tab>("today");
+  const [selectedActivityId, setSelectedActivityId] = useState<string | null>(null);
+
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [activities, setActivities] = useState<ActivitySummary[]>([]);
+  const [hasMoreActivities, setHasMoreActivities] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+
+  const [loadDays, setLoadDays] = useState(90);
   const [load, setLoad] = useState<TrainingLoadPoint[]>([]);
-  const [dailyHealth, setDailyHealth] = useState<DailyHealthRow[]>([]);
+  const [raceGoals, setRaceGoals] = useState<RaceGoalProgress[]>([]);
+  const [gear, setGear] = useState<GearItem[]>([]);
+  const [hrProfile, setHrProfile] = useState<AthleteHeartRateProfile | null>(null);
+
   const [syncing, setSyncing] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string>("");
 
-  async function refreshAll() {
+  async function refreshAll(days = loadDays) {
     try {
       const h = await fetchApiHealth();
       setHealth(h);
       if (h.dbConfigured) {
-        const [acts, tl, dh] = await Promise.all([
-          fetchActivities(20),
-          fetchTrainingLoad(60),
-          fetchDailyHealth(7)
+        const [acts, tl, goals, gearList, profile] = await Promise.all([
+          fetchActivities(PAGE_SIZE, 0),
+          fetchTrainingLoad(days),
+          fetchRaceGoals(90),
+          fetchGear(),
+          fetchHrProfile()
         ]);
         setActivities(acts);
+        setHasMoreActivities(acts.length === PAGE_SIZE);
         setLoad(tl);
-        setDailyHealth(dh);
+        setRaceGoals(goals);
+        setGear(gearList);
+        setHrProfile(profile);
       }
     } catch (err) {
       setStatusMsg(`API no accesible (${err instanceof Error ? err.message : "error"}). Ejecuta src/Datily.Api.`);
@@ -41,8 +66,29 @@ export default function App() {
   }
 
   useEffect(() => {
-    void refreshAll();
+    void refreshAll(loadDays);
   }, []);
+
+  async function handleChangeLoadDays(days: number) {
+    setLoadDays(days);
+    try {
+      const tl = await fetchTrainingLoad(days);
+      setLoad(tl);
+    } catch (err) {
+      setStatusMsg(`Error cargando CTL/ATL: ${err instanceof Error ? err.message : "desconocido"}`);
+    }
+  }
+
+  async function handleLoadMoreActivities() {
+    setLoadingMore(true);
+    try {
+      const next = await fetchActivities(PAGE_SIZE, activities.length);
+      setActivities((prev) => [...prev, ...next]);
+      setHasMoreActivities(next.length === PAGE_SIZE);
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   async function handleSync() {
     setSyncing(true);
@@ -62,89 +108,94 @@ export default function App() {
     }
   }
 
-  const latestLoad = load.length > 0 ? load[load.length - 1] : null;
-  const latestHealth = dailyHealth.length > 0 ? dailyHealth[0] : null;
+  function openActivity(id: string) {
+    setSelectedActivityId(id);
+    setTab("activities");
+  }
+
+  function navigateTab(next: Tab) {
+    setSelectedActivityId(null);
+    setTab(next);
+  }
 
   return (
     <div className="app-shell">
       <header className="topbar">
-        <div>
-          <h1>Datily</h1>
-          <p className="subtitle">Personal Running Analytics · Garmin Personal API</p>
+        <div className="brand-group">
+          <div>
+            <h1>Datily</h1>
+            <p className="subtitle">Personal Running Analytics</p>
+          </div>
+          <nav className="nav-tabs" aria-label="Principal">
+            <button
+              className={tab === "today" && !selectedActivityId ? "nav-tab active" : "nav-tab"}
+              onClick={() => navigateTab("today")}
+            >
+              Hoy
+            </button>
+            <button
+              className={tab === "activities" || selectedActivityId ? "nav-tab active" : "nav-tab"}
+              onClick={() => navigateTab("activities")}
+            >
+              Actividades
+            </button>
+            <button
+              className={tab === "progress" && !selectedActivityId ? "nav-tab active" : "nav-tab"}
+              onClick={() => navigateTab("progress")}
+            >
+              Progreso
+            </button>
+          </nav>
         </div>
+
         <div className="topbar-actions">
           <span className={`badge ${health?.status === "ok" ? "ok" : "warn"}`}>
             {health?.status === "ok" ? "API conectada" : "API desconectada"}
           </span>
           <button className="btn-primary" onClick={handleSync} disabled={syncing || !health}>
-            {syncing ? "Sincronizando..." : "Sincronizar Garmin"}
+            {syncing ? "Sincronizando..." : "Sincronizar"}
           </button>
         </div>
       </header>
 
       {statusMsg && <div className="banner">{statusMsg}</div>}
 
-      <section className="kpi-grid">
-        <div className="card">
-          <span className="kpi-label">Fitness (CTL)</span>
-          <strong className="kpi-value">{latestLoad ? latestLoad.ctl.toFixed(1) : "—"}</strong>
-        </div>
-        <div className="card">
-          <span className="kpi-label">Fatiga (ATL)</span>
-          <strong className="kpi-value">{latestLoad ? latestLoad.atl.toFixed(1) : "—"}</strong>
-        </div>
-        <div className="card">
-          <span className="kpi-label">Forma (TSB)</span>
-          <strong className="kpi-value">{latestLoad ? latestLoad.tsb.toFixed(1) : "—"}</strong>
-        </div>
-        <div className="card">
-          <span className="kpi-label">FC Reposo / Body Battery</span>
-          <strong className="kpi-value">
-            {latestHealth?.resting_hr ?? "—"} bpm / {latestHealth?.body_battery_max ?? "—"}
-          </strong>
-        </div>
-      </section>
-
-      <section className="card">
-        <h2>Últimas carreras</h2>
-        {activities.length === 0 ? (
-          <p className="empty">
-            Todavía no hay carreras importadas. Configura <code>DATABASE_URL</code> y{" "}
-            <code>GARMIN_PERSONAL_API_KEY</code> en la API y pulsa <strong>Sincronizar Garmin</strong>.
-          </p>
+      <main>
+        {selectedActivityId ? (
+          <ActivityDetailView
+            activityId={selectedActivityId}
+            hrProfile={hrProfile}
+            onBack={() => setSelectedActivityId(null)}
+          />
+        ) : tab === "today" ? (
+          <TodayView
+            activities={activities}
+            load={load}
+            raceGoals={raceGoals}
+            hrProfile={hrProfile}
+            onOpenActivity={openActivity}
+            onNavigate={navigateTab}
+          />
+        ) : tab === "activities" ? (
+          <ActivitiesView
+            activities={activities}
+            loadingMore={loadingMore}
+            hasMore={hasMoreActivities}
+            onLoadMore={handleLoadMoreActivities}
+            onSelectActivity={openActivity}
+          />
         ) : (
-          <table className="runs-table">
-            <thead>
-              <tr>
-                <th>Fecha</th>
-                <th>Nombre</th>
-                <th>Distancia</th>
-                <th>Tiempo</th>
-                <th>Ritmo</th>
-                <th>GAP</th>
-                <th>FC Media</th>
-                <th>TRIMP</th>
-                <th>Deriva</th>
-              </tr>
-            </thead>
-            <tbody>
-              {activities.map((a) => (
-                <tr key={a.id}>
-                  <td>{new Date(a.startedAt).toLocaleDateString()}</td>
-                  <td>{a.name}</td>
-                  <td>{(a.distanceMeters / 1000).toFixed(2)} km</td>
-                  <td>{formatDuration(a.movingSeconds)}</td>
-                  <td>{formatPace(a.avgPaceSecPerKm)}</td>
-                  <td>{formatPace(a.gapSecPerKm)}</td>
-                  <td>{a.avgHr ? `${a.avgHr} bpm` : "—"}</td>
-                  <td>{a.trimp ?? "—"}</td>
-                  <td>{a.aerobicDecouplingPct != null ? `${a.aerobicDecouplingPct}%` : "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <ProgressView
+            load={load}
+            loadDays={loadDays}
+            onChangeLoadDays={handleChangeLoadDays}
+            raceGoals={raceGoals}
+            gear={gear}
+            onRefreshGoals={async () => setRaceGoals(await fetchRaceGoals(90))}
+            onRefreshGear={async () => setGear(await fetchGear())}
+          />
         )}
-      </section>
+      </main>
     </div>
   );
 }

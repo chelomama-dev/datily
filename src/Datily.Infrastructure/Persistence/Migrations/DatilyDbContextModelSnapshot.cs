@@ -372,6 +372,80 @@ namespace Datily.Infrastructure.Persistence.Migrations
                     b.ToTable("ai_insights", (string)null);
                 });
 
+            modelBuilder.Entity("Datily.Domain.Entities.AthleteProfile", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1)
+                        .HasColumnName("id");
+
+                    b.Property<int?>("LactateThresholdHr")
+                        .HasColumnType("integer")
+                        .HasColumnName("lactate_threshold_hr");
+
+                    b.Property<int>("MaxHr")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(190)
+                        .HasColumnName("max_hr");
+
+                    b.Property<int>("RestingHr")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(50)
+                        .HasColumnName("resting_hr");
+
+                    b.Property<double?>("ThresholdPaceSecPerKm")
+                        .HasColumnType("double precision")
+                        .HasColumnName("threshold_pace_sec_per_km");
+
+                    b.Property<string>("TrainingMethod")
+                        .HasColumnType("text")
+                        .HasColumnName("training_method");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("NOW()");
+
+                    b.Property<int?>("Zone1Floor")
+                        .HasColumnType("integer")
+                        .HasColumnName("zone1_floor");
+
+                    b.Property<int?>("Zone2Floor")
+                        .HasColumnType("integer")
+                        .HasColumnName("zone2_floor");
+
+                    b.Property<int?>("Zone3Floor")
+                        .HasColumnType("integer")
+                        .HasColumnName("zone3_floor");
+
+                    b.Property<int?>("Zone4Floor")
+                        .HasColumnType("integer")
+                        .HasColumnName("zone4_floor");
+
+                    b.Property<int?>("Zone5Floor")
+                        .HasColumnType("integer")
+                        .HasColumnName("zone5_floor");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("athlete_profile", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_athlete_profile_singleton", "id = 1");
+                        });
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            MaxHr = 190,
+                            RestingHr = 50,
+                            UpdatedAt = new DateTimeOffset(new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0))
+                        });
+                });
+
             modelBuilder.Entity("Datily.Domain.Entities.DailyHealth", b =>
                 {
                     b.Property<DateOnly>("Date")
@@ -608,6 +682,79 @@ namespace Datily.Infrastructure.Persistence.Migrations
                     b.ToTable("gear", (string)null);
                 });
 
+            modelBuilder.Entity("Datily.Domain.Entities.RaceGoal", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<Guid?>("CompletedActivityId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("completed_activity_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("NOW()");
+
+                    b.Property<double>("DistanceMeters")
+                        .HasColumnType("double precision")
+                        .HasColumnName("distance_meters");
+
+                    b.Property<bool>("IsPrimary")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_primary");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("name");
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("text")
+                        .HasColumnName("notes");
+
+                    b.Property<DateOnly>("RaceDate")
+                        .HasColumnType("date")
+                        .HasColumnName("race_date");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("active")
+                        .HasColumnName("status");
+
+                    b.Property<int>("TargetTimeSeconds")
+                        .HasColumnType("integer")
+                        .HasColumnName("target_time_seconds");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("NOW()");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompletedActivityId");
+
+                    b.HasIndex("RaceDate")
+                        .HasDatabaseName("idx_race_goals_race_date");
+
+                    b.ToTable("race_goals", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_race_goals_distance_positive", "distance_meters > 0");
+
+                            t.HasCheckConstraint("ck_race_goals_target_time_positive", "target_time_seconds > 0");
+                        });
+                });
+
             modelBuilder.Entity("Datily.Domain.Entities.Activity", b =>
                 {
                     b.HasOne("Datily.Domain.Entities.Gear", "Gear")
@@ -659,6 +806,16 @@ namespace Datily.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade);
 
                     b.Navigation("Activity");
+                });
+
+            modelBuilder.Entity("Datily.Domain.Entities.RaceGoal", b =>
+                {
+                    b.HasOne("Datily.Domain.Entities.Activity", "CompletedActivity")
+                        .WithMany()
+                        .HasForeignKey("CompletedActivityId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("CompletedActivity");
                 });
 
             modelBuilder.Entity("Datily.Domain.Entities.Activity", b =>

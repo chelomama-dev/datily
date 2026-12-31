@@ -43,6 +43,17 @@ app.MapGet("/health", () => Results.Ok(new
     timestamp = DateTimeOffset.UtcNow
 }));
 
+static bool IsAuthorizedSync(HttpRequest req, DatilyOptions options)
+{
+    if (string.IsNullOrWhiteSpace(options.SyncSecret))
+    {
+        return true;
+    }
+
+    var provided = req.Headers["X-Sync-Secret"].FirstOrDefault();
+    return string.Equals(provided, options.SyncSecret, StringComparison.Ordinal);
+}
+
 app.MapPost("/api/sync", async (
     HttpRequest req,
     SyncGarminService sync,
@@ -50,17 +61,58 @@ app.MapPost("/api/sync", async (
     int? healthDays,
     CancellationToken ct) =>
 {
-    if (!string.IsNullOrWhiteSpace(options.SyncSecret))
+    if (!IsAuthorizedSync(req, options))
     {
-        var provided = req.Headers["X-Sync-Secret"].FirstOrDefault();
-        if (!string.Equals(provided, options.SyncSecret, StringComparison.Ordinal))
-        {
-            return Results.Unauthorized();
-        }
+        return Results.Unauthorized();
     }
 
     var result = await sync.RunIncrementalSyncAsync(activityLimit ?? 20, healthDays ?? 7, ct);
     return Results.Ok(result);
+});
+
+app.MapPost("/api/sync/backfill", async (
+    HttpRequest req,
+    SyncGarminService sync,
+    int? batchSize,
+    bool? skipFitStorage,
+    CancellationToken ct) =>
+{
+    if (!IsAuthorizedSync(req, options))
+    {
+        return Results.Unauthorized();
+    }
+
+    var result = await sync.RunBackfillBatchAsync(batchSize ?? 25, skipFitStorage ?? false, ct);
+    return Results.Ok(result);
+});
+
+app.MapPost("/api/sync/backfill/health", async (
+    HttpRequest req,
+    SyncGarminService sync,
+    DateOnly startDate,
+    DateOnly endDate,
+    CancellationToken ct) =>
+{
+    if (!IsAuthorizedSync(req, options))
+    {
+        return Results.Unauthorized();
+    }
+
+    try
+    {
+        var result = await sync.RunHealthBackfillAsync(startDate, endDate, ct);
+        return Results.Ok(result);
+    }
+    catch (ArgumentException ex)
+    {
+        return Results.BadRequest(new { error = ex.Message });
+    }
+});
+
+app.MapGet("/api/profile/hr-zones", async (IDatilyRepository repo, CancellationToken ct) =>
+{
+    var profile = await repo.GetAthleteHeartRateProfileAsync(ct);
+    return profile is null ? Results.NotFound() : Results.Ok(profile);
 });
 
 app.MapGet("/api/activities", async (IDatilyRepository repo, int limit = 30, int offset = 0, CancellationToken ct = default) =>
@@ -93,6 +145,51 @@ app.MapPost("/api/gear", async (CreateGearCommand command, IDatilyRepository rep
 {
     var id = await repo.CreateGearAsync(command, ct);
     return Results.Created($"/api/gear/{id}", new { id });
+});
+
+app.MapGet("/api/race-goals", async (
+    IDatilyRepository repo,
+    RunningAnalyticsService analytics,
+    int? effortWindowDays,
+    CancellationToken ct) =>
+{
+    var goals = await repo.GetRaceGoalsAsync(ct);
+    var recentEfforts = await repo.GetRecentBestEffortsAsync(effortWindowDays ?? 90, ct);
+    var today = DateOnly.FromDateTime(DateTime.UtcNow);
+
+    var evaluated = goals
+        .Select(g => analytics.EvaluateRaceGoal(g, recentEfforts, today))
+        .ToList();
+
+    return Results.Ok(evaluated);
+});
+
+app.MapPost("/api/race-goals", async (CreateRaceGoalCommand command, IDatilyRepository repo, CancellationToken ct) =>
+{
+    if (string.IsNullOrWhiteSpace(command.Name) || command.DistanceMeters <= 0 || command.TargetTimeSeconds <= 0)
+    {
+        return Results.BadRequest(new { error = "Name, positive DistanceMeters, and positive TargetTimeSeconds are required." });
+    }
+
+    var id = await repo.CreateRaceGoalAsync(command, ct);
+    return Results.Created($"/api/race-goals/{id}", new { id });
+});
+
+app.MapPut("/api/race-goals/{id:guid}", async (Guid id, UpdateRaceGoalCommand command, IDatilyRepository repo, CancellationToken ct) =>
+{
+    if (string.IsNullOrWhiteSpace(command.Name) || command.DistanceMeters <= 0 || command.TargetTimeSeconds <= 0)
+    {
+        return Results.BadRequest(new { error = "Name, positive DistanceMeters, and positive TargetTimeSeconds are required." });
+    }
+
+    var updated = await repo.UpdateRaceGoalAsync(id, command, ct);
+    return updated ? Results.NoContent() : Results.NotFound();
+});
+
+app.MapDelete("/api/race-goals/{id:guid}", async (Guid id, IDatilyRepository repo, CancellationToken ct) =>
+{
+    var deleted = await repo.DeleteRaceGoalAsync(id, ct);
+    return deleted ? Results.NoContent() : Results.NotFound();
 });
 
 app.Run();

@@ -10,7 +10,7 @@ Run the ones for what you touched before committing.
 
 | Area | Commands |
 |---|---|
-| Backend (root) | `dotnet build Datily.slnx --configuration Release` |
+| Backend (root) | `dotnet build Datily.slnx --configuration Release` and `dotnet test Datily.slnx` |
 | Desktop UI (`desktop/`) | `npm run build` (`tsc && vite build`) |
 | Desktop native (`desktop/`) | `npm run tauri build` (requires Rust / Cargo) |
 
@@ -54,8 +54,7 @@ Run the ones for what you touched before committing.
 Delete an item when it ships.
 
 **Next: Phase 1 & 2 — Core Running ("Replace Strava Premium")**
-- Activity detail screen in `desktop/`: interactive GPS map colored by pace/HR, synchronized pace/HR/altitude/cadence charts, laps/splits table, and HR/pace zones
-- Interactive Fitness / Fatigue / Form (`CTL` / `ATL` / `TSB`) chart
+- Pace zones in the activity detail screen
 - Shoe / gear tracking UI (assign shoes to runs, mileage alerts)
 - Bulk historical backfill helper (from Garmin GDPR export `.zip`)
 

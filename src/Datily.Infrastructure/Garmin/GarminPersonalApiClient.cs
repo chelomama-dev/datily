@@ -87,6 +87,83 @@ public sealed class GarminPersonalApiClient(
             .ToList();
     }
 
+    public async Task<IReadOnlyList<GarminActivitySummary>> GetAllActivitiesAsync(
+        string? activityType = null,
+        CancellationToken ct = default)
+    {
+        const int pageSize = 200;
+        var all = new List<GarminActivitySummary>();
+        var start = 0;
+
+        while (true)
+        {
+            var page = await GetActivitiesAsync(start, pageSize, activityType, ct);
+            if (page.Count == 0) break;
+
+            all.AddRange(page);
+            if (page.Count < pageSize) break;
+            start += pageSize;
+        }
+
+        return all;
+    }
+
+    public async Task<AthleteHeartRateProfile?> GetHeartRateZonesAsync(CancellationToken ct = default)
+    {
+        var url = $"{BaseApiUrl}/biometric-service/heartRateZones/v2";
+        var json = await TryGetJsonAsync(url, "heart rate zones", ct);
+        if (string.IsNullOrWhiteSpace(json)) return null;
+
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind != JsonValueKind.Array) return null;
+
+        JsonElement? running = null;
+        JsonElement? fallback = null;
+
+        foreach (var item in doc.RootElement.EnumerateArray())
+        {
+            var maxHr = TryGetInt(item, "maxHeartRateUsed");
+            if (!maxHr.HasValue || maxHr.Value <= 0) continue;
+
+            var sport = item.TryGetProperty("sport", out var s) && s.ValueKind == JsonValueKind.String
+                ? s.GetString()
+                : null;
+
+            if (string.Equals(sport, "RUNNING", StringComparison.OrdinalIgnoreCase))
+            {
+                running = item;
+                break;
+            }
+
+            if (fallback is null || string.Equals(sport, "DEFAULT", StringComparison.OrdinalIgnoreCase))
+            {
+                fallback = item;
+            }
+        }
+
+        var chosen = running ?? fallback;
+        if (chosen is null) return null;
+
+        var elem = chosen.Value;
+        var resolvedMaxHr = TryGetInt(elem, "maxHeartRateUsed") ?? 0;
+        // Garmin returns 0 for restingHeartRateUsed when trainingMethod is HR_MAX.
+        var rawRestingHr = TryGetInt(elem, "restingHeartRateUsed");
+        var resolvedRestingHr = rawRestingHr is > 0 ? rawRestingHr.Value : options.AthleteRestingHr;
+        if (resolvedMaxHr <= resolvedRestingHr) return null;
+
+        return new AthleteHeartRateProfile(
+            RestingHr: resolvedRestingHr,
+            MaxHr: resolvedMaxHr,
+            LactateThresholdHr: TryGetInt(elem, "lactateThresholdHeartRateUsed"),
+            Zone1Floor: TryGetInt(elem, "zone1Floor"),
+            Zone2Floor: TryGetInt(elem, "zone2Floor"),
+            Zone3Floor: TryGetInt(elem, "zone3Floor"),
+            Zone4Floor: TryGetInt(elem, "zone4Floor"),
+            Zone5Floor: TryGetInt(elem, "zone5Floor"),
+            TrainingMethod: elem.TryGetProperty("trainingMethod", out var tm) && tm.ValueKind == JsonValueKind.String ? tm.GetString() : null,
+            Sport: elem.TryGetProperty("sport", out var sp) && sp.ValueKind == JsonValueKind.String ? sp.GetString() ?? "RUNNING" : "RUNNING");
+    }
+
     public async Task<byte[]> DownloadOriginalFitAsync(string garminActivityId, CancellationToken ct = default)
     {
         var (token, _) = await GetAccessTokenAsync(ct);
