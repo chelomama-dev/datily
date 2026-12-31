@@ -5,6 +5,7 @@ export interface HealthStatus {
   service: string;
   garminConfigured: boolean;
   dbConfigured: boolean;
+  storageConfigured?: boolean;
   timestamp: string;
 }
 
