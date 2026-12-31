@@ -16,6 +16,8 @@ jobs:
           dotnet-version: "10.0.x"
       - name: Build .NET solution
         run: dotnet build Datily.slnx --configuration Release
+      - name: Run tests
+        run: dotnet test Datily.slnx --configuration Release --no-build
 
   desktop-frontend:
     runs-on: ubuntu-latest
@@ -27,5 +29,5 @@ jobs:
       - name: Install and build desktop UI
         working-directory: desktop
         run: |
-          npm ci || npm install
+          npm ci
           npm run build
