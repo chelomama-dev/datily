@@ -14,6 +14,8 @@ public sealed class DatilyDbContext(DbContextOptions<DatilyDbContext> options) :
     public DbSet<DailyHealth> DailyHealth => Set<DailyHealth>();
     public DbSet<DailyTrainingLoad> DailyTrainingLoad => Set<DailyTrainingLoad>();
     public DbSet<AiInsight> AiInsights => Set<AiInsight>();
+    public DbSet<AthleteProfile> AthleteProfiles => Set<AthleteProfile>();
+    public DbSet<RaceGoal> RaceGoals => Set<RaceGoal>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

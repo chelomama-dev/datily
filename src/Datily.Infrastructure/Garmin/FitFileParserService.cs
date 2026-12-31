@@ -10,7 +10,7 @@ public sealed class FitFileParserService(RunningAnalyticsService analytics) : IF
 {
     private const double SemicirclesToDegrees = 180.0 / 2147483648.0;
 
-    public ParsedFitActivity Parse(byte[] fitBytes)
+    public ParsedFitActivity Parse(byte[] fitBytes, AthleteHeartRateProfile? hrProfile = null)
     {
         using var stream = new MemoryStream(fitBytes);
         var decoder = new Decode();
@@ -60,7 +60,7 @@ public sealed class FitFileParserService(RunningAnalyticsService analytics) : IF
         var elevLoss = session?.GetTotalDescent() is ushort desc ? (double?)desc : null;
 
         var gap = analytics.ComputeGradeAdjustedPace(streams);
-        var trimp = analytics.ComputeTrimp(movingSeconds / 60.0, avgHr, streams.HeartRate);
+        var trimp = analytics.ComputeTrimp(movingSeconds / 60.0, avgHr, streams.HeartRate, hrProfile);
         var decoupling = analytics.ComputeAerobicDecoupling(streams);
         var bestEfforts = analytics.ComputeBestEfforts(streams, startedAt);
 

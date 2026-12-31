@@ -23,6 +23,7 @@ public sealed class SyncGarminService(
 
         try
         {
+            var hrProfile = await ResolveHeartRateProfileAsync(ct);
             var existingIds = await repository.GetImportedGarminActivityIdsAsync(ct);
             var defaultGearId = await repository.GetDefaultGearIdAsync(ct);
 
@@ -35,7 +36,7 @@ public sealed class SyncGarminService(
                 try
                 {
                     var fitBytes = await garmin.DownloadOriginalFitAsync(idStr, ct);
-                    var parsed = fitParser.Parse(fitBytes);
+                    var parsed = fitParser.Parse(fitBytes, hrProfile);
                     string? fitStoragePath = null;
                     if (fitStorage.IsConfigured)
                     {
@@ -95,5 +96,142 @@ public sealed class SyncGarminService(
             await repository.RecordSyncErrorAsync(ex.Message, ct);
             throw;
         }
+    }
+
+    public async Task<BackfillBatchResult> RunBackfillBatchAsync(
+        int batchSize = 25,
+        bool skipFitStorage = false,
+        CancellationToken ct = default)
+    {
+        if (!garmin.IsConfigured)
+        {
+            return new BackfillBatchResult(
+                0, 0, 0, 0, 0, 0, false, [], DateTimeOffset.UtcNow,
+                "GARMIN_PERSONAL_API_KEY is not configured yet.");
+        }
+
+        var clampedBatch = Math.Clamp(batchSize, 1, 50);
+        var errors = new List<string>();
+        var imported = 0;
+        var failed = 0;
+
+        try
+        {
+            var hrProfile = await ResolveHeartRateProfileAsync(ct);
+            var existingIds = await repository.GetImportedGarminActivityIdsAsync(ct);
+            var defaultGearId = await repository.GetDefaultGearIdAsync(ct);
+
+            var allRunning = await garmin.GetAllActivitiesAsync(activityType: "running", ct);
+            // Garmin returns newest-first, so taking the first N missing activities brings recent runs in immediately.
+            var missing = allRunning
+                .Where(a => !existingIds.Contains(a.ActivityId.ToString()))
+                .ToList();
+
+            var batch = missing.Take(clampedBatch).ToList();
+
+            foreach (var item in batch)
+            {
+                var idStr = item.ActivityId.ToString();
+                try
+                {
+                    var fitBytes = await garmin.DownloadOriginalFitAsync(idStr, ct);
+                    var parsed = fitParser.Parse(fitBytes, hrProfile);
+
+                    string? fitStoragePath = null;
+                    if (!skipFitStorage && fitStorage.IsConfigured)
+                    {
+                        fitStoragePath = await fitStorage.UploadFitAsync(idStr, parsed.StartedAt, fitBytes, ct);
+                    }
+
+                    await repository.PersistActivityAsync(idStr, item.Name, parsed, defaultGearId, fitStoragePath, ct);
+                    imported++;
+                }
+                catch (Exception ex)
+                {
+                    failed++;
+                    logger.LogError(ex, "Backfill failed for Garmin activity {ActivityId}", idStr);
+                    errors.Add($"{idStr}: {ex.Message}");
+                }
+            }
+
+            var loadDays = imported > 0
+                ? await repository.RecalculateTrainingLoadAsync(ct)
+                : 0;
+
+            await repository.RecordSyncSuccessAsync(ct);
+
+            var remaining = Math.Max(0, missing.Count - imported);
+            var hasMore = remaining > failed;
+
+            return new BackfillBatchResult(
+                TotalGarminActivities: allRunning.Count,
+                AlreadyImported: existingIds.Count,
+                ImportedInBatch: imported,
+                FailedInBatch: failed,
+                Remaining: remaining,
+                TrainingLoadDaysRecalculated: loadDays,
+                HasMore: hasMore,
+                Errors: errors,
+                CompletedAt: DateTimeOffset.UtcNow);
+        }
+        catch (Exception ex)
+        {
+            await repository.RecordSyncErrorAsync(ex.Message, ct);
+            throw;
+        }
+    }
+
+    public async Task<HealthBackfillResult> RunHealthBackfillAsync(
+        DateOnly startDate,
+        DateOnly endDate,
+        CancellationToken ct = default)
+    {
+        if (!garmin.IsConfigured)
+        {
+            return new HealthBackfillResult(
+                startDate, endDate, 0, DateTimeOffset.UtcNow,
+                "GARMIN_PERSONAL_API_KEY is not configured yet.");
+        }
+
+        if (endDate < startDate)
+        {
+            throw new ArgumentException("endDate must be on or after startDate.");
+        }
+
+        // Garmin daily summaries, HRV and VO2 max endpoints cap range calls at 1 year.
+        if (endDate.DayNumber - startDate.DayNumber > 365)
+        {
+            throw new ArgumentException("Health backfill range cannot exceed 366 inclusive days per call.");
+        }
+
+        var healthRecords = await garmin.GetDailyHealthRangeAsync(startDate, endDate, ct);
+        var updated = 0;
+
+        foreach (var record in healthRecords)
+        {
+            await repository.UpsertDailyHealthAsync(record.Health, record.RawPayloadJson, ct);
+            updated++;
+        }
+
+        return new HealthBackfillResult(startDate, endDate, updated, DateTimeOffset.UtcNow);
+    }
+
+    private async Task<AthleteHeartRateProfile?> ResolveHeartRateProfileAsync(CancellationToken ct)
+    {
+        try
+        {
+            var remote = await garmin.GetHeartRateZonesAsync(ct);
+            if (remote is not null)
+            {
+                await repository.UpsertAthleteHeartRateProfileAsync(remote, ct);
+                return remote;
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not refresh Garmin heart rate zones; falling back to stored profile.");
+        }
+
+        return await repository.GetAthleteHeartRateProfileAsync(ct);
     }
 }

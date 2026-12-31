@@ -104,6 +104,7 @@ No JSON endpoint returns laps or second-by-second data. Those come only from the
 - A range that is too long returns **400 with body `{}`** (observed), with no explanation. Suspect the range first.
 - Missing data takes several shapes: `204` with no body (HRV), `[]`, `null`, or an absent key. Handle all of them.
 - Fields depend on the watch. HRV, SpO2, sleep score, floors and running power are absent, not zero, on devices that lack them.
+- In `/biometric-service/heartRateZones/v2`, `restingHeartRateUsed` is returned as `0` (not `null`) when `trainingMethod` is `HR_MAX` (observed). Fall back to configured resting HR when `<= 0`.
 - Days without watch data are missing from range results, so match rows by `calendarDate`, never by position.
 - `*TimestampLocal` values are already shifted to local time. Store the GMT ones.
 - Weight units are unconfirmed: the spec says kilograms, a third-party report says grams. Check a real weigh-in before mapping.

@@ -5,6 +5,10 @@ namespace Datily.Application.Services;
 
 public sealed class RunningAnalyticsService(DatilyOptions options)
 {
+    private const int AltitudeSmoothingRadius = 5;
+    private const double MinGapSegmentMeters = 15.0;
+    private const double RiegelExponent = 1.06;
+
     private static readonly (string Name, double Meters)[] StandardDistances =
     [
         ("400m", 400),
@@ -15,10 +19,16 @@ public sealed class RunningAnalyticsService(DatilyOptions options)
         ("Marathon", 42195)
     ];
 
-    public double? ComputeTrimp(double durationMinutes, int? avgHr, List<int?> hrStream)
+    public double? ComputeTrimp(
+        double durationMinutes,
+        int? avgHr,
+        List<int?> hrStream,
+        AthleteHeartRateProfile? hrProfile = null)
     {
-        var rhr = options.AthleteRestingHr;
-        var mhr = options.AthleteMaxHr;
+        if (durationMinutes <= 0) return null;
+
+        var rhr = hrProfile is { RestingHr: > 0 } ? hrProfile.RestingHr : options.AthleteRestingHr;
+        var mhr = hrProfile is { MaxHr: > 0 } ? hrProfile.MaxHr : options.AthleteMaxHr;
         if (mhr <= rhr) return null;
 
         var validHrs = hrStream.Where(h => h.HasValue && h.Value > 0).Select(h => h!.Value).ToList();
@@ -34,41 +44,110 @@ public sealed class RunningAnalyticsService(DatilyOptions options)
     {
         if (streams.SampleCount < 10) return null;
 
+        var smoothedAltitude = SmoothAltitude(streams.Altitude, AltitudeSmoothingRadius);
+
         double totalEquivalentMeters = 0;
         double totalMovingSeconds = 0;
+
+        double segDistance = 0;
+        double segSeconds = 0;
+        double? segStartAlt = null;
+        double? segLastAlt = null;
+
+        void FlushSegment(double minDistance)
+        {
+            if (segDistance >= minDistance && segSeconds > 0)
+            {
+                var grade = (segStartAlt.HasValue && segLastAlt.HasValue)
+                    ? Math.Clamp((segLastAlt.Value - segStartAlt.Value) / segDistance, -0.35, 0.35)
+                    : 0.0;
+
+                // Minetti et al. (2002) energy cost of running on gradients (J / kg / m).
+                var cost = 155.4 * Math.Pow(grade, 5)
+                         - 30.4 * Math.Pow(grade, 4)
+                         - 43.3 * Math.Pow(grade, 3)
+                         + 46.3 * Math.Pow(grade, 2)
+                         + 19.5 * grade
+                         + 3.6;
+                var factor = Math.Clamp(cost / 3.6, 0.6, 3.0);
+
+                totalEquivalentMeters += segDistance * factor;
+                totalMovingSeconds += segSeconds;
+            }
+
+            segDistance = 0;
+            segSeconds = 0;
+            segStartAlt = null;
+            segLastAlt = null;
+        }
 
         for (var i = 1; i < streams.SampleCount; i++)
         {
             var dt = streams.Timestamps[i] - streams.Timestamps[i - 1];
-            if (dt <= 0 || dt > 15) continue;
-
             var d0 = streams.Distance[i - 1];
             var d1 = streams.Distance[i];
-            if (!d0.HasValue || !d1.HasValue) continue;
+
+            if (dt <= 0 || dt > 15 || !d0.HasValue || !d1.HasValue)
+            {
+                FlushSegment(5.0);
+                continue;
+            }
 
             var dd = d1.Value - d0.Value;
-            if (dd <= 0.3) continue;
+            if (dd <= 0.3)
+            {
+                continue;
+            }
 
-            var alt0 = streams.Altitude[i - 1];
-            var alt1 = streams.Altitude[i];
-            var grade = (alt0.HasValue && alt1.HasValue)
-                ? Math.Clamp((alt1.Value - alt0.Value) / dd, -0.35, 0.35)
-                : 0.0;
+            if (segDistance == 0)
+            {
+                segStartAlt = smoothedAltitude[i - 1];
+            }
 
-            var cost = 155.4 * Math.Pow(grade, 5)
-                     - 30.4 * Math.Pow(grade, 4)
-                     - 43.3 * Math.Pow(grade, 3)
-                     + 46.3 * Math.Pow(grade, 2)
-                     + 19.5 * grade
-                     + 3.6;
-            var factor = Math.Clamp(cost / 3.6, 0.6, 3.0);
+            segDistance += dd;
+            segSeconds += dt;
+            segLastAlt = smoothedAltitude[i];
 
-            totalEquivalentMeters += dd * factor;
-            totalMovingSeconds += dt;
+            if (segDistance >= MinGapSegmentMeters)
+            {
+                FlushSegment(MinGapSegmentMeters);
+            }
         }
+
+        FlushSegment(5.0);
 
         if (totalEquivalentMeters < 100 || totalMovingSeconds < 30) return null;
         return Math.Round(totalMovingSeconds / (totalEquivalentMeters / 1000.0), 1);
+    }
+
+    public static double?[] SmoothAltitude(IReadOnlyList<double?> rawAltitude, int radius = AltitudeSmoothingRadius)
+    {
+        var n = rawAltitude.Count;
+        var result = new double?[n];
+        if (n == 0) return result;
+
+        for (var i = 0; i < n; i++)
+        {
+            if (!rawAltitude[i].HasValue) continue;
+
+            var start = Math.Max(0, i - radius);
+            var end = Math.Min(n - 1, i + radius);
+            double sum = 0;
+            int count = 0;
+
+            for (var j = start; j <= end; j++)
+            {
+                if (rawAltitude[j].HasValue)
+                {
+                    sum += rawAltitude[j]!.Value;
+                    count++;
+                }
+            }
+
+            result[i] = count > 0 ? sum / count : null;
+        }
+
+        return result;
     }
 
     public double? ComputeAerobicDecoupling(ActivityStreamData streams)
@@ -173,5 +252,111 @@ public sealed class RunningAnalyticsService(DatilyOptions options)
         }
 
         return results;
+    }
+
+    public List<DailyTrainingLoad> ComputeTrainingLoadSeries(
+        IReadOnlyDictionary<DateOnly, double> dailyTrimpByDay,
+        DateOnly startDay,
+        DateOnly endDay)
+    {
+        var results = new List<DailyTrainingLoad>();
+        if (endDay < startDay) return results;
+
+        double ctl = 0;
+        double atl = 0;
+
+        for (var day = startDay; day <= endDay; day = day.AddDays(1))
+        {
+            var dailyTrimp = dailyTrimpByDay.GetValueOrDefault(day, 0.0);
+            ctl += (dailyTrimp - ctl) / 42.0;
+            atl += (dailyTrimp - atl) / 7.0;
+            var tsb = ctl - atl;
+
+            results.Add(new DailyTrainingLoad(
+                day,
+                Math.Round(dailyTrimp, 1),
+                Math.Round(ctl, 2),
+                Math.Round(atl, 2),
+                Math.Round(tsb, 2)));
+        }
+
+        return results;
+    }
+
+    public RacePrediction? EstimateRaceTime(
+        double sourceDistanceMeters,
+        double sourceSeconds,
+        double targetDistanceMeters,
+        string? sourceEffortName = null)
+    {
+        if (sourceDistanceMeters <= 0 || sourceSeconds <= 0 || targetDistanceMeters <= 0)
+        {
+            return null;
+        }
+
+        var estimated = sourceSeconds * Math.Pow(targetDistanceMeters / sourceDistanceMeters, RiegelExponent);
+        var ratio = Math.Max(targetDistanceMeters / sourceDistanceMeters, sourceDistanceMeters / targetDistanceMeters);
+        var spread = Math.Clamp(0.015 + 0.015 * Math.Log(ratio), 0.015, 0.06);
+
+        var fast = Math.Round(estimated * (1.0 - spread), 1);
+        var slow = Math.Round(estimated * (1.0 + spread), 1);
+        var roundedEstimated = Math.Round(estimated, 1);
+        var targetPace = Math.Round(roundedEstimated / (targetDistanceMeters / 1000.0), 1);
+
+        return new RacePrediction(
+            TargetDistanceMeters: targetDistanceMeters,
+            EstimatedSeconds: roundedEstimated,
+            FastSeconds: fast,
+            SlowSeconds: slow,
+            TargetPaceSecPerKm: targetPace,
+            SourceEffortName: sourceEffortName,
+            SourceDistanceMeters: sourceDistanceMeters,
+            SourceElapsedSeconds: sourceSeconds);
+    }
+
+    public RaceGoalProgress EvaluateRaceGoal(
+        RaceGoalSummary goal,
+        IReadOnlyList<ActivityBestEffort> recentBestEfforts,
+        DateOnly today)
+    {
+        var daysRemaining = goal.RaceDate.DayNumber - today.DayNumber;
+        var targetPace = goal.DistanceMeters > 0
+            ? Math.Round(goal.TargetTimeSeconds / (goal.DistanceMeters / 1000.0), 1)
+            : 0.0;
+
+        // Prefer longer efforts (>= min(5K, half the goal distance)) so short sprints don't distort long-distance estimates.
+        var preferredMinMeters = Math.Min(5000.0, goal.DistanceMeters * 0.5);
+        var preferred = recentBestEfforts
+            .Where(e => e.DistanceMeters >= preferredMinMeters && e.ElapsedSeconds > 0)
+            .ToList();
+
+        var candidates = preferred.Count > 0
+            ? preferred
+            : recentBestEfforts.Where(e => e.DistanceMeters >= 1000.0 && e.ElapsedSeconds > 0).ToList();
+
+        RacePrediction? bestPrediction = null;
+        foreach (var effort in candidates)
+        {
+            var prediction = EstimateRaceTime(effort.DistanceMeters, effort.ElapsedSeconds, goal.DistanceMeters, effort.EffortName);
+            if (prediction is not null && (bestPrediction is null || prediction.EstimatedSeconds < bestPrediction.EstimatedSeconds))
+            {
+                bestPrediction = prediction;
+            }
+        }
+
+        double? gapSeconds = bestPrediction is not null
+            ? Math.Round(bestPrediction.EstimatedSeconds - goal.TargetTimeSeconds, 1)
+            : null;
+        double? gapSecPerKm = gapSeconds.HasValue && goal.DistanceMeters > 0
+            ? Math.Round(gapSeconds.Value / (goal.DistanceMeters / 1000.0), 1)
+            : null;
+
+        return new RaceGoalProgress(
+            Goal: goal,
+            DaysRemaining: daysRemaining,
+            TargetPaceSecPerKm: targetPace,
+            CurrentEstimate: bestPrediction,
+            GapSeconds: gapSeconds,
+            GapSecPerKm: gapSecPerKm);
     }
 }

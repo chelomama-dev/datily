@@ -141,3 +141,95 @@ public sealed record SyncResult(
     DateTimeOffset CompletedAt,
     string? Warning = null
 );
+
+public sealed record AthleteHeartRateProfile(
+    int RestingHr,
+    int MaxHr,
+    int? LactateThresholdHr,
+    int? Zone1Floor,
+    int? Zone2Floor,
+    int? Zone3Floor,
+    int? Zone4Floor,
+    int? Zone5Floor,
+    string? TrainingMethod,
+    string Sport = "RUNNING"
+);
+
+public sealed record RacePrediction(
+    double TargetDistanceMeters,
+    double EstimatedSeconds,
+    double FastSeconds,
+    double SlowSeconds,
+    double TargetPaceSecPerKm,
+    string? SourceEffortName = null,
+    double? SourceDistanceMeters = null,
+    double? SourceElapsedSeconds = null
+);
+
+public sealed record RaceGoalSummary(
+    Guid Id,
+    string Name,
+    DateOnly RaceDate,
+    double DistanceMeters,
+    int TargetTimeSeconds,
+    bool IsPrimary,
+    string Status,
+    Guid? CompletedActivityId,
+    string? Notes,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset UpdatedAt
+)
+{
+    private RaceGoalSummary() : this(
+        default, string.Empty, default, 0, 0, false, "active", null, null, default, default) { }
+}
+
+public sealed record RaceGoalProgress(
+    RaceGoalSummary Goal,
+    int DaysRemaining,
+    double TargetPaceSecPerKm,
+    RacePrediction? CurrentEstimate,
+    double? GapSeconds,
+    double? GapSecPerKm
+);
+
+public sealed record CreateRaceGoalCommand(
+    string Name,
+    DateOnly RaceDate,
+    double DistanceMeters,
+    int TargetTimeSeconds,
+    bool IsPrimary = false,
+    string? Notes = null
+);
+
+public sealed record UpdateRaceGoalCommand(
+    string Name,
+    DateOnly RaceDate,
+    double DistanceMeters,
+    int TargetTimeSeconds,
+    bool IsPrimary = false,
+    string Status = "active",
+    Guid? CompletedActivityId = null,
+    string? Notes = null
+);
+
+public sealed record BackfillBatchResult(
+    int TotalGarminActivities,
+    int AlreadyImported,
+    int ImportedInBatch,
+    int FailedInBatch,
+    int Remaining,
+    int TrainingLoadDaysRecalculated,
+    bool HasMore,
+    IReadOnlyList<string> Errors,
+    DateTimeOffset CompletedAt,
+    string? Warning = null
+);
+
+public sealed record HealthBackfillResult(
+    DateOnly StartDate,
+    DateOnly EndDate,
+    int HealthDaysUpdated,
+    DateTimeOffset CompletedAt,
+    string? Warning = null
+);

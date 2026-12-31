@@ -1,11 +1,14 @@
 using System.Text.Json;
 using Dapper;
 using Datily.Application.Abstractions;
+using Datily.Application.Services;
 using Datily.Domain.Models;
 
 namespace Datily.Infrastructure.Persistence;
 
-public sealed class PostgresDatilyRepository(DbConnectionFactory dbFactory) : IDatilyRepository
+public sealed class PostgresDatilyRepository(
+    DbConnectionFactory dbFactory,
+    RunningAnalyticsService analytics) : IDatilyRepository
 {
     public async Task<HashSet<string>> GetImportedGarminActivityIdsAsync(CancellationToken ct = default)
     {
@@ -46,9 +49,72 @@ public sealed class PostgresDatilyRepository(DbConnectionFactory dbFactory) : ID
         return await conn.QueryFirstOrDefaultAsync<Guid?>("SELECT id FROM gear WHERE is_default = TRUE AND retired = FALSE LIMIT 1;");
     }
 
+    public async Task<AthleteHeartRateProfile?> GetAthleteHeartRateProfileAsync(CancellationToken ct = default)
+    {
+        await using var conn = await dbFactory.OpenConnectionAsync(ct);
+        var row = await conn.QueryFirstOrDefaultAsync<(
+            int RestingHr,
+            int MaxHr,
+            int? LactateThresholdHr,
+            int? Zone1Floor,
+            int? Zone2Floor,
+            int? Zone3Floor,
+            int? Zone4Floor,
+            int? Zone5Floor,
+            string? TrainingMethod)>("""
+            SELECT resting_hr, max_hr, lactate_threshold_hr,
+                   zone1_floor, zone2_floor, zone3_floor, zone4_floor, zone5_floor,
+                   training_method
+            FROM athlete_profile
+            WHERE id = 1;
+            """);
+
+        if (row.MaxHr <= row.RestingHr) return null;
+
+        return new AthleteHeartRateProfile(
+            row.RestingHr,
+            row.MaxHr,
+            row.LactateThresholdHr,
+            row.Zone1Floor,
+            row.Zone2Floor,
+            row.Zone3Floor,
+            row.Zone4Floor,
+            row.Zone5Floor,
+            row.TrainingMethod);
+    }
+
+    public async Task UpsertAthleteHeartRateProfileAsync(AthleteHeartRateProfile profile, CancellationToken ct = default)
+    {
+        await using var conn = await dbFactory.OpenConnectionAsync(ct);
+        await conn.ExecuteAsync("""
+            INSERT INTO athlete_profile (
+                id, resting_hr, max_hr, lactate_threshold_hr,
+                zone1_floor, zone2_floor, zone3_floor, zone4_floor, zone5_floor,
+                training_method, updated_at
+            )
+            VALUES (
+                1, @RestingHr, @MaxHr, @LactateThresholdHr,
+                @Zone1Floor, @Zone2Floor, @Zone3Floor, @Zone4Floor, @Zone5Floor,
+                @TrainingMethod, NOW()
+            )
+            ON CONFLICT (id) DO UPDATE SET
+                resting_hr = EXCLUDED.resting_hr,
+                max_hr = EXCLUDED.max_hr,
+                lactate_threshold_hr = COALESCE(EXCLUDED.lactate_threshold_hr, athlete_profile.lactate_threshold_hr),
+                zone1_floor = COALESCE(EXCLUDED.zone1_floor, athlete_profile.zone1_floor),
+                zone2_floor = COALESCE(EXCLUDED.zone2_floor, athlete_profile.zone2_floor),
+                zone3_floor = COALESCE(EXCLUDED.zone3_floor, athlete_profile.zone3_floor),
+                zone4_floor = COALESCE(EXCLUDED.zone4_floor, athlete_profile.zone4_floor),
+                zone5_floor = COALESCE(EXCLUDED.zone5_floor, athlete_profile.zone5_floor),
+                training_method = COALESCE(EXCLUDED.training_method, athlete_profile.training_method),
+                updated_at = NOW();
+            """, profile);
+    }
+
     public async Task PersistActivityAsync(string garminActivityId, string name, ParsedFitActivity parsed, Guid? gearId, string? fitStoragePath = null, CancellationToken ct = default)
     {
         await using var conn = await dbFactory.OpenConnectionAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
 
         var activityId = await conn.ExecuteScalarAsync<Guid>("""
             INSERT INTO activities (
@@ -93,9 +159,13 @@ public sealed class PostgresDatilyRepository(DbConnectionFactory dbFactory) : ID
             FitStoragePath = fitStoragePath,
             parsed.StartLat,
             parsed.StartLon
-        });
+        }, transaction: tx);
 
-        if (activityId == Guid.Empty) return;
+        if (activityId == Guid.Empty)
+        {
+            await tx.CommitAsync(ct);
+            return;
+        }
 
         await conn.ExecuteAsync("""
             INSERT INTO activity_streams (
@@ -119,7 +189,7 @@ public sealed class PostgresDatilyRepository(DbConnectionFactory dbFactory) : ID
             HeartRate = JsonSerializer.Serialize(parsed.Streams.HeartRate),
             Cadence = JsonSerializer.Serialize(parsed.Streams.Cadence),
             Power = JsonSerializer.Serialize(parsed.Streams.Power)
-        });
+        }, transaction: tx);
 
         if (parsed.Laps.Count > 0)
         {
@@ -143,7 +213,7 @@ public sealed class PostgresDatilyRepository(DbConnectionFactory dbFactory) : ID
                 l.MaxHr,
                 l.AvgCadence,
                 l.ElevationGainMeters
-            }));
+            }), transaction: tx);
         }
 
         if (parsed.BestEfforts.Count > 0)
@@ -163,8 +233,10 @@ public sealed class PostgresDatilyRepository(DbConnectionFactory dbFactory) : ID
                 be.ElapsedSeconds,
                 be.AvgHr,
                 be.AchievedAt
-            }));
+            }), transaction: tx);
         }
+
+        await tx.CommitAsync(ct);
     }
 
     public async Task UpsertDailyHealthAsync(DailyHealth health, string? rawPayloadJson, CancellationToken ct = default)
@@ -241,39 +313,30 @@ public sealed class PostgresDatilyRepository(DbConnectionFactory dbFactory) : ID
         var startDay = rows.First().Day;
         var endDay = DateOnly.FromDateTime(DateTime.UtcNow);
 
-        double ctl = 0;
-        double atl = 0;
-        var updates = new List<object>();
+        var series = analytics.ComputeTrainingLoadSeries(trimpByDay, startDay, endDay);
+        if (series.Count == 0) return 0;
 
-        for (var day = startDay; day <= endDay; day = day.AddDays(1))
-        {
-            var dailyTrimp = trimpByDay.GetValueOrDefault(day, 0.0);
-            ctl += (dailyTrimp - ctl) / 42.0;
-            atl += (dailyTrimp - atl) / 7.0;
-            var tsb = ctl - atl;
-
-            updates.Add(new
-            {
-                Date = day.ToDateTime(TimeOnly.MinValue),
-                DailyTrimp = Math.Round(dailyTrimp, 1),
-                Ctl = Math.Round(ctl, 2),
-                Atl = Math.Round(atl, 2),
-                Tsb = Math.Round(tsb, 2)
-            });
-        }
-
+        // Bulk upsert in one round-trip using PostgreSQL UNNEST instead of one statement per day.
         await conn.ExecuteAsync("""
             INSERT INTO daily_training_load (date, daily_trimp, ctl, atl, tsb, updated_at)
-            VALUES (@Date, @DailyTrimp, @Ctl, @Atl, @Tsb, NOW())
+            SELECT d, t, c, a, b, NOW()
+            FROM UNNEST(@Dates, @DailyTrimps, @Ctls, @Atls, @Tsbs) AS u(d, t, c, a, b)
             ON CONFLICT (date) DO UPDATE SET
                 daily_trimp = EXCLUDED.daily_trimp,
                 ctl = EXCLUDED.ctl,
                 atl = EXCLUDED.atl,
                 tsb = EXCLUDED.tsb,
                 updated_at = NOW();
-            """, updates);
+            """, new
+        {
+            Dates = series.Select(s => s.Date.ToDateTime(TimeOnly.MinValue)).ToArray(),
+            DailyTrimps = series.Select(s => s.DailyTrimp).ToArray(),
+            Ctls = series.Select(s => s.Ctl).ToArray(),
+            Atls = series.Select(s => s.Atl).ToArray(),
+            Tsbs = series.Select(s => s.Tsb).ToArray()
+        });
 
-        return updates.Count;
+        return series.Count;
     }
 
     public async Task RecordSyncSuccessAsync(CancellationToken ct = default)
@@ -422,5 +485,108 @@ public sealed class PostgresDatilyRepository(DbConnectionFactory dbFactory) : ID
             PurchasedAt = command.PurchasedAt?.ToDateTime(TimeOnly.MinValue),
             command.Notes
         });
+    }
+
+    public async Task<IReadOnlyList<ActivityBestEffort>> GetRecentBestEffortsAsync(int days, CancellationToken ct = default)
+    {
+        await using var conn = await dbFactory.OpenConnectionAsync(ct);
+        return (await conn.QueryAsync<ActivityBestEffort>("""
+            SELECT effort_name, distance_meters, elapsed_seconds, avg_hr, achieved_at
+            FROM activity_best_efforts
+            WHERE achieved_at >= NOW() - (@Days * INTERVAL '1 day')
+            ORDER BY distance_meters ASC, elapsed_seconds ASC;
+            """, new { Days = Math.Clamp(days, 7, 730) })).ToList();
+    }
+
+    public async Task<IReadOnlyList<RaceGoalSummary>> GetRaceGoalsAsync(CancellationToken ct = default)
+    {
+        await using var conn = await dbFactory.OpenConnectionAsync(ct);
+        return (await conn.QueryAsync<RaceGoalSummary>("""
+            SELECT id, name, race_date, distance_meters, target_time_seconds,
+                   is_primary, status, completed_activity_id, notes, created_at, updated_at
+            FROM race_goals
+            ORDER BY is_primary DESC,
+                     CASE status WHEN 'active' THEN 0 WHEN 'completed' THEN 1 ELSE 2 END ASC,
+                     race_date ASC;
+            """)).ToList();
+    }
+
+    public async Task<Guid> CreateRaceGoalAsync(CreateRaceGoalCommand command, CancellationToken ct = default)
+    {
+        await using var conn = await dbFactory.OpenConnectionAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+
+        if (command.IsPrimary)
+        {
+            await conn.ExecuteAsync(
+                "UPDATE race_goals SET is_primary = FALSE, updated_at = NOW() WHERE is_primary = TRUE;",
+                transaction: tx);
+        }
+
+        var id = await conn.ExecuteScalarAsync<Guid>("""
+            INSERT INTO race_goals (name, race_date, distance_meters, target_time_seconds, is_primary, notes)
+            VALUES (@Name, @RaceDate, @DistanceMeters, @TargetTimeSeconds, @IsPrimary, @Notes)
+            RETURNING id;
+            """, new
+        {
+            command.Name,
+            RaceDate = command.RaceDate.ToDateTime(TimeOnly.MinValue),
+            command.DistanceMeters,
+            command.TargetTimeSeconds,
+            command.IsPrimary,
+            command.Notes
+        }, transaction: tx);
+
+        await tx.CommitAsync(ct);
+        return id;
+    }
+
+    public async Task<bool> UpdateRaceGoalAsync(Guid id, UpdateRaceGoalCommand command, CancellationToken ct = default)
+    {
+        await using var conn = await dbFactory.OpenConnectionAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+
+        if (command.IsPrimary)
+        {
+            await conn.ExecuteAsync(
+                "UPDATE race_goals SET is_primary = FALSE, updated_at = NOW() WHERE is_primary = TRUE AND id <> @Id;",
+                new { Id = id },
+                transaction: tx);
+        }
+
+        var rows = await conn.ExecuteAsync("""
+            UPDATE race_goals
+            SET name = @Name,
+                race_date = @RaceDate,
+                distance_meters = @DistanceMeters,
+                target_time_seconds = @TargetTimeSeconds,
+                is_primary = @IsPrimary,
+                status = @Status,
+                completed_activity_id = @CompletedActivityId,
+                notes = @Notes,
+                updated_at = NOW()
+            WHERE id = @Id;
+            """, new
+        {
+            Id = id,
+            command.Name,
+            RaceDate = command.RaceDate.ToDateTime(TimeOnly.MinValue),
+            command.DistanceMeters,
+            command.TargetTimeSeconds,
+            command.IsPrimary,
+            command.Status,
+            command.CompletedActivityId,
+            command.Notes
+        }, transaction: tx);
+
+        await tx.CommitAsync(ct);
+        return rows > 0;
+    }
+
+    public async Task<bool> DeleteRaceGoalAsync(Guid id, CancellationToken ct = default)
+    {
+        await using var conn = await dbFactory.OpenConnectionAsync(ct);
+        var rows = await conn.ExecuteAsync("DELETE FROM race_goals WHERE id = @Id;", new { Id = id });
+        return rows > 0;
     }
 }

@@ -302,3 +302,79 @@ internal sealed class AiInsightConfiguration : IEntityTypeConfiguration<AiInsigh
             .OnDelete(DeleteBehavior.Cascade);
     }
 }
+
+internal sealed class AthleteProfileConfiguration : IEntityTypeConfiguration<AthleteProfile>
+{
+    public void Configure(EntityTypeBuilder<AthleteProfile> builder)
+    {
+        builder.ToTable("athlete_profile", t =>
+            t.HasCheckConstraint("ck_athlete_profile_singleton", "id = 1"));
+
+        builder.HasKey(x => x.Id);
+        builder.Property(x => x.Id)
+            .HasColumnName("id")
+            .ValueGeneratedNever()
+            .HasDefaultValue(1);
+
+        builder.Property(x => x.RestingHr).HasColumnName("resting_hr").HasDefaultValue(50);
+        builder.Property(x => x.MaxHr).HasColumnName("max_hr").HasDefaultValue(190);
+        builder.Property(x => x.LactateThresholdHr).HasColumnName("lactate_threshold_hr");
+        builder.Property(x => x.Zone1Floor).HasColumnName("zone1_floor");
+        builder.Property(x => x.Zone2Floor).HasColumnName("zone2_floor");
+        builder.Property(x => x.Zone3Floor).HasColumnName("zone3_floor");
+        builder.Property(x => x.Zone4Floor).HasColumnName("zone4_floor");
+        builder.Property(x => x.Zone5Floor).HasColumnName("zone5_floor");
+        builder.Property(x => x.ThresholdPaceSecPerKm).HasColumnName("threshold_pace_sec_per_km");
+        builder.Property(x => x.TrainingMethod).HasColumnName("training_method");
+        builder.Property(x => x.UpdatedAt)
+            .HasColumnName("updated_at")
+            .HasDefaultValueSql("NOW()");
+
+        builder.HasData(new AthleteProfile
+        {
+            Id = 1,
+            RestingHr = 50,
+            MaxHr = 190,
+            UpdatedAt = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)
+        });
+    }
+}
+
+internal sealed class RaceGoalConfiguration : IEntityTypeConfiguration<RaceGoal>
+{
+    public void Configure(EntityTypeBuilder<RaceGoal> builder)
+    {
+        builder.ToTable("race_goals", t =>
+        {
+            t.HasCheckConstraint("ck_race_goals_distance_positive", "distance_meters > 0");
+            t.HasCheckConstraint("ck_race_goals_target_time_positive", "target_time_seconds > 0");
+        });
+
+        builder.HasKey(x => x.Id);
+        builder.Property(x => x.Id)
+            .HasColumnName("id")
+            .HasDefaultValueSql("gen_random_uuid()");
+
+        builder.Property(x => x.Name).HasColumnName("name").IsRequired();
+        builder.Property(x => x.RaceDate).HasColumnName("race_date");
+        builder.Property(x => x.DistanceMeters).HasColumnName("distance_meters");
+        builder.Property(x => x.TargetTimeSeconds).HasColumnName("target_time_seconds");
+        builder.Property(x => x.IsPrimary).HasColumnName("is_primary").HasDefaultValue(false);
+        builder.Property(x => x.Status).HasColumnName("status").IsRequired().HasDefaultValue("active");
+        builder.Property(x => x.CompletedActivityId).HasColumnName("completed_activity_id");
+        builder.Property(x => x.Notes).HasColumnName("notes");
+        builder.Property(x => x.CreatedAt)
+            .HasColumnName("created_at")
+            .HasDefaultValueSql("NOW()");
+        builder.Property(x => x.UpdatedAt)
+            .HasColumnName("updated_at")
+            .HasDefaultValueSql("NOW()");
+
+        builder.HasIndex(x => x.RaceDate).HasDatabaseName("idx_race_goals_race_date");
+
+        builder.HasOne(x => x.CompletedActivity)
+            .WithMany()
+            .HasForeignKey(x => x.CompletedActivityId)
+            .OnDelete(DeleteBehavior.SetNull);
+    }
+}
