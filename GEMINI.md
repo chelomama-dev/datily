@@ -62,6 +62,6 @@ Delete an item when it ships.
 - Daily health dashboard: sleep stages, HRV trend, Body Battery, resting HR, and stress correlated with running performance
 - Automatic post-run AI summary (cached in `ai_insights`)
 - AI running coach chat with direct tool access to PostgreSQL training history
-- Automated backend tests (`xUnit`) and Azure Container Apps deployment workflow (Bicep / GitHub Actions)
+- Azure Container Apps deployment workflow (Bicep / GitHub Actions)
 
 **Not planned:** multi-user social feed, segments leaderboards, or paid subscriptions.
