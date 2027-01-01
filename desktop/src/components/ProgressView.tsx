@@ -1,268 +1,134 @@
 import { FormEvent, useMemo, useState } from "react";
 import {
   GearItem,
-  RaceGoalProgress,
   TrainingLoadPoint,
   createGear,
-  createRaceGoal,
-  deleteRaceGoal,
-  formatDuration,
-  formatPace
+  deleteGear,
+  updateGear
 } from "../api";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { ModalDialog } from "./ModalDialog";
 
 interface ProgressViewProps {
   load: TrainingLoadPoint[];
   loadDays: number;
   onChangeLoadDays: (days: number) => void;
-  raceGoals: RaceGoalProgress[];
   gear: GearItem[];
-  onRefreshGoals: () => Promise<void>;
   onRefreshGear: () => Promise<void>;
-}
-
-const PRESET_DISTANCES = [
-  { label: "5K", meters: 5000 },
-  { label: "10K", meters: 10000 },
-  { label: "Media Maratón", meters: 21097.5 },
-  { label: "Maratón", meters: 42195 }
-];
-
-function parseTimeToSeconds(input: string): number | null {
-  const parts = input.trim().split(":").map((p) => Number(p));
-  if (parts.some((n) => Number.isNaN(n) || n < 0)) return null;
-  if (parts.length === 2) return parts[0] * 60 + parts[1];
-  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
-  return null;
 }
 
 export function ProgressView({
   load,
   loadDays,
   onChangeLoadDays,
-  raceGoals,
   gear,
-  onRefreshGoals,
   onRefreshGear
 }: ProgressViewProps) {
-  const [showGoalForm, setShowGoalForm] = useState(false);
-  const [goalName, setGoalName] = useState("");
-  const [goalDate, setGoalDate] = useState("");
-  const [goalMeters, setGoalMeters] = useState(10000);
-  const [goalTimeText, setGoalTimeText] = useState("33:00");
-  const [goalPrimary, setGoalPrimary] = useState(true);
-  const [goalError, setGoalError] = useState("");
-  const [savingGoal, setSavingGoal] = useState(false);
-
   const [showGearForm, setShowGearForm] = useState(false);
+  const [editingGearId, setEditingGearId] = useState<string | null>(null);
   const [shoeName, setShoeName] = useState("");
   const [shoeBrand, setShoeBrand] = useState("");
   const [shoeMaxKm, setShoeMaxKm] = useState(700);
   const [shoeInitialKm, setShoeInitialKm] = useState(0);
   const [shoeDefault, setShoeDefault] = useState(false);
+  const [shoeRetired, setShoeRetired] = useState(false);
+  const [gearError, setGearError] = useState("");
   const [savingShoe, setSavingShoe] = useState(false);
+  const [gearToDelete, setGearToDelete] = useState<GearItem | null>(null);
+  const [deletingGear, setDeletingGear] = useState(false);
 
-  async function handleCreateGoal(e: FormEvent) {
+  function resetGearForm() {
+    setEditingGearId(null);
+    setShoeName("");
+    setShoeBrand("");
+    setShoeMaxKm(700);
+    setShoeInitialKm(0);
+    setShoeDefault(false);
+    setShoeRetired(false);
+    setGearError("");
+    setShowGearForm(false);
+  }
+
+  function openNewGearForm() {
+    setEditingGearId(null);
+    setShoeName("");
+    setShoeBrand("");
+    setShoeMaxKm(700);
+    setShoeInitialKm(0);
+    setShoeDefault(false);
+    setShoeRetired(false);
+    setGearError("");
+    setShowGearForm(true);
+  }
+
+  function startEditGear(item: GearItem) {
+    setEditingGearId(item.id);
+    setShoeName(item.name);
+    setShoeBrand(item.brand ?? "");
+    setShoeMaxKm(Number(item.max_distance_km));
+    setShoeInitialKm(Number(item.initial_distance_km));
+    setShoeDefault(item.is_default);
+    setShoeRetired(item.retired);
+    setGearError("");
+    setShowGearForm(true);
+  }
+
+  async function handleSaveGear(e: FormEvent) {
     e.preventDefault();
-    setGoalError("");
-    const secs = parseTimeToSeconds(goalTimeText);
-    if (!goalName.trim() || !goalDate || !secs || secs <= 0) {
-      setGoalError("Introduce nombre, fecha y tiempo objetivo válido (mm:ss o hh:mm:ss).");
+    setGearError("");
+    if (!shoeName.trim() || shoeMaxKm <= 0 || shoeInitialKm < 0) {
+      setGearError("Introduce un nombre válido, km máximos positivos y km iniciales no negativos.");
       return;
     }
-
-    setSavingGoal(true);
-    try {
-      await createRaceGoal({
-        name: goalName.trim(),
-        raceDate: goalDate,
-        distanceMeters: goalMeters,
-        targetTimeSeconds: secs,
-        isPrimary: goalPrimary
-      });
-      setGoalName("");
-      setShowGoalForm(false);
-      await onRefreshGoals();
-    } catch (err) {
-      setGoalError(err instanceof Error ? err.message : "No se pudo guardar el objetivo.");
-    } finally {
-      setSavingGoal(false);
-    }
-  }
-
-  async function handleDeleteGoal(id: string) {
-    await deleteRaceGoal(id);
-    await onRefreshGoals();
-  }
-
-  async function handleCreateGear(e: FormEvent) {
-    e.preventDefault();
-    if (!shoeName.trim()) return;
     setSavingShoe(true);
     try {
-      await createGear({
-        name: shoeName.trim(),
-        brand: shoeBrand.trim() || null,
-        maxDistanceKm: shoeMaxKm,
-        initialDistanceKm: shoeInitialKm,
-        isDefault: shoeDefault
-      });
-      setShoeName("");
-      setShoeBrand("");
-      setShoeInitialKm(0);
-      setShowGearForm(false);
+      if (editingGearId) {
+        await updateGear(editingGearId, {
+          name: shoeName.trim(),
+          brand: shoeBrand.trim() || null,
+          maxDistanceKm: shoeMaxKm,
+          initialDistanceKm: shoeInitialKm,
+          isDefault: shoeDefault,
+          retired: shoeRetired
+        });
+      } else {
+        await createGear({
+          name: shoeName.trim(),
+          brand: shoeBrand.trim() || null,
+          maxDistanceKm: shoeMaxKm,
+          initialDistanceKm: shoeInitialKm,
+          isDefault: shoeDefault
+        });
+      }
+      resetGearForm();
       await onRefreshGear();
+    } catch (err) {
+      setGearError(err instanceof Error ? err.message : "No se pudieron guardar las zapatillas.");
     } finally {
       setSavingShoe(false);
     }
   }
 
+  async function handleConfirmDeleteGear() {
+    if (!gearToDelete) return;
+    setDeletingGear(true);
+    try {
+      await deleteGear(gearToDelete.id);
+      if (editingGearId === gearToDelete.id) {
+        resetGearForm();
+      }
+      setGearToDelete(null);
+      await onRefreshGear();
+    } catch (err) {
+      setGearError(err instanceof Error ? err.message : "No se pudieron eliminar las zapatillas.");
+      setGearToDelete(null);
+    } finally {
+      setDeletingGear(false);
+    }
+  }
+
   return (
     <div className="stack">
-      <section className="card">
-        <div className="card-header">
-          <div>
-            <h2>Objetivos de carrera</h2>
-            <p className="muted">Marca tus carreras objetivo y compara tu estimación actual con el tiempo buscado.</p>
-          </div>
-          <button className="btn-primary" onClick={() => setShowGoalForm((v) => !v)}>
-            {showGoalForm ? "Cancelar" : "+ Nuevo objetivo"}
-          </button>
-        </div>
-
-        {showGoalForm && (
-          <form className="inline-form" onSubmit={handleCreateGoal}>
-            <div className="form-grid">
-              <label>
-                <span>Nombre</span>
-                <input
-                  className="input"
-                  placeholder="Ej. 10K Pamplona"
-                  value={goalName}
-                  onChange={(e) => setGoalName(e.target.value)}
-                  required
-                />
-              </label>
-              <label>
-                <span>Fecha</span>
-                <input
-                  type="date"
-                  className="input"
-                  value={goalDate}
-                  onChange={(e) => setGoalDate(e.target.value)}
-                  required
-                />
-              </label>
-              <label>
-                <span>Distancia</span>
-                <select
-                  className="input"
-                  value={goalMeters}
-                  onChange={(e) => setGoalMeters(Number(e.target.value))}
-                >
-                  {PRESET_DISTANCES.map((d) => (
-                    <option key={d.label} value={d.meters}>{d.label}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                <span>Tiempo objetivo (mm:ss o hh:mm:ss)</span>
-                <input
-                  className="input"
-                  placeholder="33:00"
-                  value={goalTimeText}
-                  onChange={(e) => setGoalTimeText(e.target.value)}
-                  required
-                />
-              </label>
-            </div>
-            <div className="form-footer">
-              <label className="checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={goalPrimary}
-                  onChange={(e) => setGoalPrimary(e.target.checked)}
-                />
-                <span>Marcar como objetivo principal en Hoy</span>
-              </label>
-              <button type="submit" className="btn-primary" disabled={savingGoal}>
-                {savingGoal ? "Guardando..." : "Guardar objetivo"}
-              </button>
-            </div>
-            {goalError && <p className="text-warn">{goalError}</p>}
-          </form>
-        )}
-
-        {raceGoals.length === 0 ? (
-          <p className="empty">No tienes objetivos creados. Añade tu próxima carrera para ver el progreso.</p>
-        ) : (
-          <div className="goals-grid">
-            {raceGoals.map((item) => {
-              const onTrack = item.gapSeconds != null && item.gapSeconds <= 0;
-              return (
-                <div key={item.goal.id} className={`goal-card ${item.goal.isPrimary ? "primary" : ""}`}>
-                  <div className="goal-card-head">
-                    <div>
-                      <div className="row-gap">
-                        <h3>{item.goal.name}</h3>
-                        {item.goal.isPrimary && <span className="pill good">Principal</span>}
-                      </div>
-                      <p className="muted">
-                        {(item.goal.distanceMeters / 1000).toFixed(1)} km ·{" "}
-                        {new Date(item.goal.raceDate + "T00:00:00").toLocaleDateString()} ·{" "}
-                        <strong>{item.daysRemaining === 0
-                            ? "Hoy"
-                            : item.daysRemaining === 1
-                              ? "Falta 1 día"
-                              : item.daysRemaining > 1
-                                ? `Faltan ${item.daysRemaining} días`
-                                : "Pasada"}</strong>
-                      </p>
-                    </div>
-                    <button className="btn-ghost danger" onClick={() => handleDeleteGoal(item.goal.id)}>
-                      Eliminar
-                    </button>
-                  </div>
-
-                  <div className="goal-card-metrics">
-                    <div>
-                      <span className="kpi-label">Objetivo</span>
-                      <strong>{formatDuration(item.goal.targetTimeSeconds)}</strong>
-                      <span className="kpi-sub">{formatPace(item.targetPaceSecPerKm)}</span>
-                    </div>
-                    <div>
-                      <span className="kpi-label">Estimación</span>
-                      <strong>
-                        {item.currentEstimate
-                          ? formatDuration(Math.round(item.currentEstimate.estimatedSeconds))
-                          : "—"}
-                      </strong>
-                      <span className="kpi-sub">
-                        {item.currentEstimate
-                          ? `${formatDuration(Math.round(item.currentEstimate.fastSeconds))} – ${formatDuration(Math.round(item.currentEstimate.slowSeconds))}`
-                          : "Sin esfuerzos"}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="kpi-label">Diferencia</span>
-                      <strong className={onTrack ? "text-good" : "text-warn"}>
-                        {item.gapSeconds != null
-                          ? `${item.gapSeconds > 0 ? "+" : ""}${Math.round(item.gapSeconds)} s`
-                          : "—"}
-                      </strong>
-                      <span className="kpi-sub">
-                        {item.gapSecPerKm != null
-                          ? `${item.gapSecPerKm > 0 ? "+" : ""}${item.gapSecPerKm.toFixed(1)} s/km`
-                          : ""}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
       <section className="card">
         <div className="card-header wrap">
           <div>
@@ -288,70 +154,13 @@ export function ProgressView({
       <section className="card">
         <div className="card-header">
           <div>
-            <h2>Zapatillas y material</h2>
+            <h2>Zapatillas</h2>
             <p className="muted">Control de kilometraje acumulado con avisos de desgaste.</p>
           </div>
-          <button className="btn-secondary" onClick={() => setShowGearForm((v) => !v)}>
-            {showGearForm ? "Cancelar" : "+ Añadir zapatillas"}
+          <button className="btn-secondary" onClick={openNewGearForm}>
+            + Añadir zapatillas
           </button>
         </div>
-
-        {showGearForm && (
-          <form className="inline-form" onSubmit={handleCreateGear}>
-            <div className="form-grid">
-              <label>
-                <span>Nombre</span>
-                <input
-                  className="input"
-                  placeholder="Ej. Vaporfly 3"
-                  value={shoeName}
-                  onChange={(e) => setShoeName(e.target.value)}
-                  required
-                />
-              </label>
-              <label>
-                <span>Marca</span>
-                <input
-                  className="input"
-                  placeholder="Nike, Asics, Saucony..."
-                  value={shoeBrand}
-                  onChange={(e) => setShoeBrand(e.target.value)}
-                />
-              </label>
-              <label>
-                <span>Km máximos</span>
-                <input
-                  type="number"
-                  className="input"
-                  value={shoeMaxKm}
-                  onChange={(e) => setShoeMaxKm(Number(e.target.value))}
-                />
-              </label>
-              <label>
-                <span>Km iniciales</span>
-                <input
-                  type="number"
-                  className="input"
-                  value={shoeInitialKm}
-                  onChange={(e) => setShoeInitialKm(Number(e.target.value))}
-                />
-              </label>
-            </div>
-            <div className="form-footer">
-              <label className="checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={shoeDefault}
-                  onChange={(e) => setShoeDefault(e.target.checked)}
-                />
-                <span>Asignar por defecto a nuevas carreras</span>
-              </label>
-              <button type="submit" className="btn-primary" disabled={savingShoe}>
-                {savingShoe ? "Guardando..." : "Guardar zapatillas"}
-              </button>
-            </div>
-          </form>
-        )}
 
         {gear.length === 0 ? (
           <p className="empty">Todavía no has registrado zapatillas.</p>
@@ -363,13 +172,24 @@ export function ProgressView({
               return (
                 <div key={g.id} className="gear-row">
                   <div className="zone-meta">
-                    <span>
-                      <strong>{g.name}</strong> {g.brand ? <small className="muted">· {g.brand}</small> : null}{" "}
+                    <span className="row-gap">
+                      <strong>{g.name}</strong> {g.brand ? <small className="muted">· {g.brand}</small> : null}
                       {g.is_default && <span className="mini-tag">Por defecto</span>}
-                      {worn && <span className="mini-tag warn">Revisar desgaste</span>}
+                      {g.retired && <span className="mini-tag">Retiradas</span>}
+                      {worn && !g.retired && <span className="mini-tag warn">Revisar desgaste</span>}
                     </span>
-                    <span>
-                      <strong>{Number(g.total_distance_km).toFixed(0)}</strong> / {Number(g.max_distance_km).toFixed(0)} km ({pct.toFixed(0)}%)
+                    <span className="gear-right">
+                      <span>
+                        <strong>{Number(g.total_distance_km).toFixed(0)}</strong> / {Number(g.max_distance_km).toFixed(0)} km ({pct.toFixed(0)}%)
+                      </span>
+                      <span className="gear-actions">
+                        <button className="btn-ghost" onClick={() => startEditGear(g)}>
+                          Editar
+                        </button>
+                        <button className="btn-ghost danger" onClick={() => setGearToDelete(g)}>
+                          Eliminar
+                        </button>
+                      </span>
                     </span>
                   </div>
                   <div className="zone-bar-bg">
@@ -384,6 +204,103 @@ export function ProgressView({
           </div>
         )}
       </section>
+
+      <ModalDialog
+        open={showGearForm}
+        title={editingGearId ? "Editar zapatillas" : "Añadir zapatillas"}
+        subtitle="Controla el desgaste acumulado y marca tu par por defecto."
+        busy={savingShoe}
+        onClose={resetGearForm}
+      >
+        <form className="modal-form" onSubmit={handleSaveGear}>
+          <div className="form-grid">
+            <label>
+              <span>Nombre</span>
+              <input
+                className="input"
+                placeholder="Ej. Vaporfly 3"
+                value={shoeName}
+                onChange={(e) => setShoeName(e.target.value)}
+                required
+              />
+            </label>
+            <label>
+              <span>Marca</span>
+              <input
+                className="input"
+                placeholder="Nike, Asics, Saucony..."
+                value={shoeBrand}
+                onChange={(e) => setShoeBrand(e.target.value)}
+              />
+            </label>
+            <label>
+              <span>Km máximos</span>
+              <input
+                type="number"
+                min={1}
+                step="any"
+                className="input"
+                value={shoeMaxKm}
+                onChange={(e) => setShoeMaxKm(Number(e.target.value))}
+              />
+            </label>
+            <label>
+              <span>Km iniciales</span>
+              <input
+                type="number"
+                min={0}
+                step="any"
+                className="input"
+                value={shoeInitialKm}
+                onChange={(e) => setShoeInitialKm(Number(e.target.value))}
+              />
+            </label>
+          </div>
+          <div className="row-gap">
+            <label className="checkbox-label">
+              <input
+                type="checkbox"
+                checked={shoeDefault}
+                onChange={(e) => setShoeDefault(e.target.checked)}
+              />
+              <span>Asignar por defecto a nuevas carreras</span>
+            </label>
+            {editingGearId && (
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={shoeRetired}
+                  onChange={(e) => setShoeRetired(e.target.checked)}
+                />
+                <span>Retiradas</span>
+              </label>
+            )}
+          </div>
+          {gearError && <p className="text-warn">{gearError}</p>}
+          <div className="modal-actions">
+            <button type="button" className="btn-secondary" onClick={resetGearForm} disabled={savingShoe}>
+              Cancelar
+            </button>
+            <button type="submit" className="btn-primary" disabled={savingShoe}>
+              {savingShoe ? "Guardando..." : editingGearId ? "Guardar cambios" : "Guardar zapatillas"}
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      <ConfirmDialog
+        open={gearToDelete !== null}
+        title="Eliminar zapatillas"
+        message={
+          gearToDelete
+            ? `¿Seguro que quieres eliminar "${gearToDelete.name}"? Esta acción no se puede deshacer.`
+            : ""
+        }
+        confirmLabel="Eliminar"
+        busy={deletingGear}
+        onCancel={() => setGearToDelete(null)}
+        onConfirm={handleConfirmDeleteGear}
+      />
     </div>
   );
 }

@@ -194,6 +194,78 @@ public sealed class RunningAnalyticsServiceTests
         Assert.True(progress.GapSeconds!.Value > 0); // currently ~21s slower than 33:00 target
     }
 
+    [Fact]
+    public void EvaluateRaceGoal_ComputesLinkedActivityTimeAndPaceGaps()
+    {
+        var sut = CreateService();
+        var activityId = Guid.NewGuid();
+        var goal = new RaceGoalSummary(
+            Guid.NewGuid(),
+            "10K Pamplona",
+            new DateOnly(2026, 12, 20),
+            10000,
+            TargetTimeSeconds: 2000, // 33:20 -> 200.0 s/km
+            IsPrimary: true,
+            Status: "completed",
+            CompletedActivityId: activityId,
+            Notes: null,
+            DateTimeOffset.UtcNow,
+            DateTimeOffset.UtcNow);
+
+        var linked = new LinkedActivitySummary(
+            activityId,
+            "10K Pamplona Oficial",
+            new DateTimeOffset(2026, 12, 20, 9, 0, 0, TimeSpan.Zero),
+            10150, // GPS measured 150m extra
+            ElapsedSeconds: 1985,
+            MovingSeconds: 1980, // 20s faster than 2000s target => 198.0 s/km over official 10K
+            AvgPaceSecPerKm: 195.1,
+            AvgHr: 178);
+
+        var progress = sut.EvaluateRaceGoal(goal, [], new DateOnly(2027, 1, 1), linked);
+
+        Assert.Equal(linked, progress.LinkedActivity);
+        Assert.Equal(-20.0, progress.LinkedTimeGapSeconds);
+        // Pace diff is computed against goal distance (198.0 - 200.0 = -2.0 s/km), not GPS distance.
+        Assert.Equal(-2.0, progress.LinkedPaceGapSecPerKm);
+    }
+
+    [Fact]
+    public void ComputePrimaryHrZone_ReturnsMostFrequentedZoneWithTimeAndPct()
+    {
+        var sut = CreateService();
+        // 101 samples (100 intervals of 1s): 30s in Z2 (135 bpm), 70s in Z3 (152 bpm)
+        var n = 101;
+        var timestamps = Enumerable.Range(0, n).ToList();
+        var hr = Enumerable.Range(0, n).Select(i => (int?)(i <= 30 ? 135 : 152)).ToList();
+        var nulls = Enumerable.Repeat((double?)null, n).ToList();
+        var intNulls = Enumerable.Repeat((int?)null, n).ToList();
+
+        var streams = new ActivityStreamData(n, timestamps, nulls, nulls, nulls, nulls, nulls, hr, intNulls, intNulls);
+        var profile = new AthleteHeartRateProfile(48, 192, 172, 100, 125, 145, 165, 180, "LTHR");
+
+        var primary = sut.ComputePrimaryHrZone(streams, profile);
+
+        Assert.NotNull(primary);
+        Assert.Equal((short)3, primary!.Zone);
+        Assert.Equal(70, primary.Seconds);
+        Assert.Equal(70.0, primary.Pct);
+    }
+
+    [Fact]
+    public void ComputePrimaryHrZone_ReturnsNull_WhenNoHeartRateSamples()
+    {
+        var sut = CreateService();
+        var n = 20;
+        var timestamps = Enumerable.Range(0, n).ToList();
+        var nulls = Enumerable.Repeat((double?)null, n).ToList();
+        var intNulls = Enumerable.Repeat((int?)null, n).ToList();
+
+        var streams = new ActivityStreamData(n, timestamps, nulls, nulls, nulls, nulls, nulls, intNulls, intNulls, intNulls);
+
+        Assert.Null(sut.ComputePrimaryHrZone(streams));
+    }
+
     private static ActivityStreamData BuildConstantRunStream(int samples, double speedMps, Func<int, double> altitudeAt)
     {
         var timestamps = new List<int>(samples);

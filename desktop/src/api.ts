@@ -30,8 +30,36 @@ export interface ActivitySummary {
   calories: number | null;
   trimp: number | null;
   aerobicDecouplingPct: number | null;
+  primaryHrZone: number | null;
+  primaryHrZoneSeconds: number | null;
+  primaryHrZonePct: number | null;
   startLat: number | null;
   startLon: number | null;
+}
+
+export interface ActivitiesQuery {
+  limit?: number;
+  cursor?: string | null;
+  search?: string;
+  sportType?: string;
+  primaryHrZone?: number | null;
+  fromDate?: string;
+  toDate?: string;
+  minDistanceMeters?: number | null;
+  maxDistanceMeters?: number | null;
+  minAvgHr?: number | null;
+  maxAvgHr?: number | null;
+  minPaceSecPerKm?: number | null;
+  maxPaceSecPerKm?: number | null;
+  minElevationGainMeters?: number | null;
+  maxElevationGainMeters?: number | null;
+}
+
+export interface PagedActivitiesResponse {
+  items: ActivitySummary[];
+  nextCursor: string | null;
+  hasMore: boolean;
+  totalCount: number;
 }
 
 export interface ActivityLap {
@@ -96,6 +124,10 @@ export interface CreateGearPayload {
   notes?: string | null;
 }
 
+export interface UpdateGearPayload extends CreateGearPayload {
+  retired?: boolean;
+}
+
 export interface TrainingLoadPoint {
   date: string;
   daily_trimp: number;
@@ -108,9 +140,12 @@ export interface DailyHealthRow {
   date: string;
   resting_hr: number | null;
   hrv_avg_ms: number | null;
+  hrv_status: string | null;
+  sleep_seconds: number | null;
   sleep_score: number | null;
   body_battery_max: number | null;
   stress_avg: number | null;
+  vo2_max: number | null;
 }
 
 export interface AthleteHeartRateProfile {
@@ -151,6 +186,17 @@ export interface RaceGoalSummary {
   updatedAt: string;
 }
 
+export interface LinkedActivitySummary {
+  id: string;
+  name: string;
+  startedAt: string;
+  distanceMeters: number;
+  elapsedSeconds: number;
+  movingSeconds: number;
+  avgPaceSecPerKm: number | null;
+  avgHr: number | null;
+}
+
 export interface RaceGoalProgress {
   goal: RaceGoalSummary;
   daysRemaining: number;
@@ -158,6 +204,9 @@ export interface RaceGoalProgress {
   currentEstimate: RacePrediction | null;
   gapSeconds: number | null;
   gapSecPerKm: number | null;
+  linkedActivity: LinkedActivitySummary | null;
+  linkedTimeGapSeconds: number | null;
+  linkedPaceGapSecPerKm: number | null;
 }
 
 export interface CreateRaceGoalPayload {
@@ -174,14 +223,52 @@ export interface UpdateRaceGoalPayload extends CreateRaceGoalPayload {
   completedActivityId?: string | null;
 }
 
+export type PersonalRecordDistanceKey = "5k" | "10k" | "21k" | "42k";
+
+export interface PersonalRecordSummary {
+  distanceKey: PersonalRecordDistanceKey;
+  distanceMeters: number;
+  timeSeconds: number;
+  recordedDate: string | null;
+  activityId: string | null;
+  notes: string | null;
+  updatedAt: string;
+  linkedActivity: LinkedActivitySummary | null;
+}
+
+export interface UpsertPersonalRecordPayload {
+  timeSeconds?: number | null;
+  recordedDate?: string | null;
+  activityId?: string | null;
+  notes?: string | null;
+}
+
 export async function fetchApiHealth(): Promise<HealthStatus> {
   const res = await fetch(`${API_BASE}/health`);
   if (!res.ok) throw new Error(`API HTTP ${res.status}`);
   return res.json();
 }
 
-export async function fetchActivities(limit = 30, offset = 0): Promise<ActivitySummary[]> {
-  const res = await fetch(`${API_BASE}/api/activities?limit=${limit}&offset=${offset}`);
+export async function fetchActivities(query: ActivitiesQuery = {}): Promise<PagedActivitiesResponse> {
+  const params = new URLSearchParams();
+  if (query.limit != null) params.set("limit", String(query.limit));
+  if (query.cursor) params.set("cursor", query.cursor);
+  if (query.search?.trim()) params.set("search", query.search.trim());
+  if (query.sportType && query.sportType !== "all") params.set("sportType", query.sportType);
+  if (query.primaryHrZone != null) params.set("primaryHrZone", String(query.primaryHrZone));
+  if (query.fromDate) params.set("fromDate", query.fromDate);
+  if (query.toDate) params.set("toDate", query.toDate);
+  if (query.minDistanceMeters != null) params.set("minDistanceMeters", String(query.minDistanceMeters));
+  if (query.maxDistanceMeters != null) params.set("maxDistanceMeters", String(query.maxDistanceMeters));
+  if (query.minAvgHr != null) params.set("minAvgHr", String(query.minAvgHr));
+  if (query.maxAvgHr != null) params.set("maxAvgHr", String(query.maxAvgHr));
+  if (query.minPaceSecPerKm != null) params.set("minPaceSecPerKm", String(query.minPaceSecPerKm));
+  if (query.maxPaceSecPerKm != null) params.set("maxPaceSecPerKm", String(query.maxPaceSecPerKm));
+  if (query.minElevationGainMeters != null) params.set("minElevationGainMeters", String(query.minElevationGainMeters));
+  if (query.maxElevationGainMeters != null) params.set("maxElevationGainMeters", String(query.maxElevationGainMeters));
+
+  const qs = params.toString();
+  const res = await fetch(`${API_BASE}/api/activities${qs ? `?${qs}` : ""}`);
   if (!res.ok) throw new Error(`Activities HTTP ${res.status}`);
   return res.json();
 }
@@ -238,6 +325,20 @@ export async function createGear(payload: CreateGearPayload): Promise<{ id: stri
   return res.json();
 }
 
+export async function updateGear(id: string, payload: UpdateGearPayload): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/gear/${id}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) throw new Error(`UpdateGear HTTP ${res.status}`);
+}
+
+export async function deleteGear(id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/gear/${id}`, { method: "DELETE" });
+  if (!res.ok) throw new Error(`DeleteGear HTTP ${res.status}`);
+}
+
 export async function fetchTrainingLoad(days = 60): Promise<TrainingLoadPoint[]> {
   const res = await fetch(`${API_BASE}/api/training-load?days=${days}`);
   if (!res.ok) throw new Error(`TrainingLoad HTTP ${res.status}`);
@@ -290,9 +391,64 @@ export async function updateRaceGoal(id: string, payload: UpdateRaceGoalPayload)
   if (!res.ok) throw new Error(`UpdateRaceGoal HTTP ${res.status}`);
 }
 
+export async function linkRaceGoalActivity(goalId: string, activityId: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/race-goals/${goalId}/link`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ activityId })
+  });
+  if (!res.ok) throw new Error(`LinkRaceGoal HTTP ${res.status}`);
+}
+
+export async function unlinkRaceGoalActivity(goalId: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/race-goals/${goalId}/link`, { method: "DELETE" });
+  if (!res.ok) throw new Error(`UnlinkRaceGoal HTTP ${res.status}`);
+}
+
 export async function deleteRaceGoal(id: string): Promise<void> {
   const res = await fetch(`${API_BASE}/api/race-goals/${id}`, { method: "DELETE" });
-  if (!res.ok) throw new Error(`DeleteRaceGoal HTTP ${res.status}`);
+  if (!res.ok) {
+    let detail = `DeleteRaceGoal HTTP ${res.status}`;
+    try {
+      const body = await res.json();
+      if (body?.error) detail = body.error;
+    } catch {
+      // ignore non-JSON error body
+    }
+    throw new Error(detail);
+  }
+}
+
+export async function fetchPersonalRecords(): Promise<PersonalRecordSummary[]> {
+  const res = await fetch(`${API_BASE}/api/personal-records`);
+  if (!res.ok) throw new Error(`PersonalRecords HTTP ${res.status}`);
+  return res.json();
+}
+
+export async function upsertPersonalRecord(
+  distanceKey: PersonalRecordDistanceKey,
+  payload: UpsertPersonalRecordPayload
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/personal-records/${distanceKey}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) {
+    let detail = `UpsertPersonalRecord HTTP ${res.status}`;
+    try {
+      const body = await res.json();
+      if (body?.error) detail = body.error;
+    } catch {
+      // ignore
+    }
+    throw new Error(detail);
+  }
+}
+
+export async function deletePersonalRecord(distanceKey: PersonalRecordDistanceKey): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/personal-records/${distanceKey}`, { method: "DELETE" });
+  if (!res.ok) throw new Error(`DeletePersonalRecord HTTP ${res.status}`);
 }
 
 export function formatPace(secPerKm: number | null): string {
@@ -309,4 +465,41 @@ export function formatDuration(seconds: number): string {
   return h > 0
     ? `${h}:${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`
     : `${m}:${s.toString().padStart(2, "0")}`;
+}
+
+export function formatShortDuration(absSeconds: number): string {
+  const total = Math.abs(Math.round(absSeconds));
+  if (total < 60) return `${total}s`;
+  return formatDuration(total);
+}
+
+export function formatSignedGap(gapSec: number | null): string {
+  if (gapSec == null) return "—";
+  const rounded = Math.round(gapSec);
+  if (rounded === 0) return "0s";
+  const sign = rounded > 0 ? "+" : "-";
+  return `${sign}${formatShortDuration(Math.abs(rounded))}`;
+}
+
+export function formatSignedPaceDiff(diffSecPerKm: number | null): string {
+  if (diffSecPerKm == null) return "—";
+  const rounded = Number(diffSecPerKm.toFixed(1));
+  if (rounded === 0) return "0.0 s/km";
+  return `${rounded > 0 ? "+" : ""}${rounded.toFixed(1)} s/km`;
+}
+
+export function formatDistanceKm(meters: number): string {
+  return `${parseFloat((meters / 1000).toFixed(2))} km`;
+}
+
+export function formatSleepDuration(seconds: number | null): string {
+  if (!seconds || seconds <= 0) return "—";
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.round((seconds % 3600) / 60);
+  return hours > 0 ? `${hours}h ${minutes.toString().padStart(2, "0")}m` : `${minutes}m`;
+}
+
+export function computePaceForDistance(seconds: number, distanceMeters: number): number | null {
+  if (seconds <= 0 || distanceMeters <= 0) return null;
+  return seconds / (distanceMeters / 1000);
 }

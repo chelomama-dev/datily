@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Dapper;
 using Datily.Application.Abstractions;
@@ -123,7 +124,9 @@ public sealed class PostgresDatilyRepository(
                 elevation_gain_meters, elevation_loss_meters,
                 avg_pace_sec_per_km, gap_sec_per_km,
                 avg_hr, max_hr, avg_cadence, avg_power_watts, calories,
-                trimp, aerobic_decoupling_pct, gear_id, fit_storage_path, start_lat, start_lon
+                trimp, aerobic_decoupling_pct,
+                primary_hr_zone, primary_hr_zone_seconds, primary_hr_zone_pct,
+                gear_id, fit_storage_path, start_lat, start_lon
             )
             VALUES (
                 @GarminActivityId, @Name, @SportType, @StartedAt,
@@ -131,7 +134,9 @@ public sealed class PostgresDatilyRepository(
                 @ElevationGainMeters, @ElevationLossMeters,
                 @AvgPaceSecPerKm, @GapSecPerKm,
                 @AvgHr, @MaxHr, @AvgCadence, @AvgPowerWatts, @Calories,
-                @Trimp, @AerobicDecouplingPct, @GearId, @FitStoragePath, @StartLat, @StartLon
+                @Trimp, @AerobicDecouplingPct,
+                @PrimaryHrZone, @PrimaryHrZoneSeconds, @PrimaryHrZonePct,
+                @GearId, @FitStoragePath, @StartLat, @StartLon
             )
             ON CONFLICT (garmin_activity_id) DO NOTHING
             RETURNING id;
@@ -155,6 +160,9 @@ public sealed class PostgresDatilyRepository(
             parsed.Calories,
             parsed.Trimp,
             parsed.AerobicDecouplingPct,
+            parsed.PrimaryHrZone,
+            parsed.PrimaryHrZoneSeconds,
+            parsed.PrimaryHrZonePct,
             GearId = gearId,
             FitStoragePath = fitStoragePath,
             parsed.StartLat,
@@ -365,21 +373,170 @@ public sealed class PostgresDatilyRepository(
             """, new { Error = error });
     }
 
-    public async Task<IReadOnlyList<ActivitySummary>> GetActivitiesAsync(int limit, int offset, CancellationToken ct = default)
+    public async Task<PagedActivitiesResult> GetActivitiesAsync(ActivityFilterQuery query, CancellationToken ct = default)
     {
         await using var conn = await dbFactory.OpenConnectionAsync(ct);
-        return (await conn.QueryAsync<ActivitySummary>("""
+
+        var limit = Math.Clamp(query.Limit, 1, 100);
+        var filterClauses = new List<string>();
+        var parameters = new DynamicParameters();
+
+        if (!string.IsNullOrWhiteSpace(query.Search))
+        {
+            filterClauses.Add("name ILIKE @SearchPattern");
+            parameters.Add("SearchPattern", $"%{query.Search.Trim()}%");
+        }
+
+        if (!string.IsNullOrWhiteSpace(query.SportType) && !string.Equals(query.SportType, "all", StringComparison.OrdinalIgnoreCase))
+        {
+            filterClauses.Add("sport_type = @SportType");
+            parameters.Add("SportType", query.SportType.Trim());
+        }
+
+        if (query.PrimaryHrZone is >= 1 and <= 5)
+        {
+            filterClauses.Add("primary_hr_zone = @PrimaryHrZone");
+            parameters.Add("PrimaryHrZone", query.PrimaryHrZone.Value);
+        }
+
+        if (query.FromDate.HasValue)
+        {
+            filterClauses.Add("started_at >= @FromDateUtc");
+            parameters.Add("FromDateUtc", new DateTimeOffset(query.FromDate.Value.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero));
+        }
+
+        if (query.ToDate.HasValue)
+        {
+            filterClauses.Add("started_at < @ToDateExclusiveUtc");
+            parameters.Add("ToDateExclusiveUtc", new DateTimeOffset(query.ToDate.Value.AddDays(1).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero));
+        }
+
+        if (query.MinDistanceMeters.HasValue)
+        {
+            filterClauses.Add("distance_meters >= @MinDistanceMeters");
+            parameters.Add("MinDistanceMeters", query.MinDistanceMeters.Value);
+        }
+
+        if (query.MaxDistanceMeters.HasValue)
+        {
+            filterClauses.Add("distance_meters <= @MaxDistanceMeters");
+            parameters.Add("MaxDistanceMeters", query.MaxDistanceMeters.Value);
+        }
+
+        if (query.MinAvgHr.HasValue)
+        {
+            filterClauses.Add("avg_hr >= @MinAvgHr");
+            parameters.Add("MinAvgHr", query.MinAvgHr.Value);
+        }
+
+        if (query.MaxAvgHr.HasValue)
+        {
+            filterClauses.Add("avg_hr <= @MaxAvgHr");
+            parameters.Add("MaxAvgHr", query.MaxAvgHr.Value);
+        }
+
+        if (query.MinPaceSecPerKm.HasValue)
+        {
+            filterClauses.Add("avg_pace_sec_per_km >= @MinPaceSecPerKm");
+            parameters.Add("MinPaceSecPerKm", query.MinPaceSecPerKm.Value);
+        }
+
+        if (query.MaxPaceSecPerKm.HasValue)
+        {
+            filterClauses.Add("avg_pace_sec_per_km <= @MaxPaceSecPerKm");
+            parameters.Add("MaxPaceSecPerKm", query.MaxPaceSecPerKm.Value);
+        }
+
+        if (query.MinElevationGainMeters.HasValue)
+        {
+            filterClauses.Add("elevation_gain_meters >= @MinElevationGainMeters");
+            parameters.Add("MinElevationGainMeters", query.MinElevationGainMeters.Value);
+        }
+
+        if (query.MaxElevationGainMeters.HasValue)
+        {
+            filterClauses.Add("elevation_gain_meters <= @MaxElevationGainMeters");
+            parameters.Add("MaxElevationGainMeters", query.MaxElevationGainMeters.Value);
+        }
+
+        var countWhere = filterClauses.Count > 0 ? "WHERE " + string.Join(" AND ", filterClauses) : string.Empty;
+
+        var pageClauses = new List<string>(filterClauses);
+        if (TryDecodeCursor(query.Cursor, out var cursorStartedAt, out var cursorId))
+        {
+            pageClauses.Add("(started_at, id) < (@CursorStartedAt, @CursorId)");
+            parameters.Add("CursorStartedAt", cursorStartedAt);
+            parameters.Add("CursorId", cursorId);
+        }
+
+        var pageWhere = pageClauses.Count > 0 ? "WHERE " + string.Join(" AND ", pageClauses) : string.Empty;
+        parameters.Add("FetchLimit", limit + 1);
+
+        var totalCount = await conn.ExecuteScalarAsync<int>(
+            $"SELECT COUNT(*) FROM activities {countWhere};",
+            parameters);
+
+        var rows = (await conn.QueryAsync<ActivitySummary>($"""
             SELECT id, garmin_activity_id, name, sport_type, workout_category,
                    started_at, elapsed_seconds, moving_seconds, distance_meters,
                    elevation_gain_meters, elevation_loss_meters,
                    avg_pace_sec_per_km, gap_sec_per_km,
                    avg_hr, max_hr, avg_cadence, avg_power_watts, calories,
-                   trimp, aerobic_decoupling_pct, perceived_effort, notes,
+                   trimp, aerobic_decoupling_pct,
+                   primary_hr_zone, primary_hr_zone_seconds, primary_hr_zone_pct,
+                   perceived_effort, notes,
                    gear_id, start_lat, start_lon
             FROM activities
-            ORDER BY started_at DESC
-            LIMIT @Limit OFFSET @Offset;
-            """, new { Limit = Math.Clamp(limit, 1, 200), Offset = Math.Max(0, offset) })).ToList();
+            {pageWhere}
+            ORDER BY started_at DESC, id DESC
+            LIMIT @FetchLimit;
+            """, parameters)).ToList();
+
+        var hasMore = rows.Count > limit;
+        if (hasMore)
+        {
+            rows.RemoveAt(rows.Count - 1);
+        }
+
+        var nextCursor = hasMore && rows.Count > 0
+            ? EncodeCursor(rows[^1].StartedAt, rows[^1].Id)
+            : null;
+
+        return new PagedActivitiesResult(rows, nextCursor, hasMore, totalCount);
+    }
+
+    private static string EncodeCursor(DateTimeOffset startedAt, Guid id)
+    {
+        var raw = $"{startedAt.ToUniversalTime():O}|{id:D}";
+        return Convert.ToBase64String(Encoding.UTF8.GetBytes(raw))
+            .TrimEnd('=')
+            .Replace('+', '-')
+            .Replace('/', '_');
+    }
+
+    private static bool TryDecodeCursor(string? cursor, out DateTimeOffset startedAt, out Guid id)
+    {
+        startedAt = default;
+        id = default;
+        if (string.IsNullOrWhiteSpace(cursor)) return false;
+
+        try
+        {
+            var padded = cursor.Replace('-', '+').Replace('_', '/');
+            var mod = padded.Length % 4;
+            if (mod > 0) padded = padded.PadRight(padded.Length + (4 - mod), '=');
+
+            var raw = Encoding.UTF8.GetString(Convert.FromBase64String(padded));
+            var sep = raw.IndexOf('|');
+            if (sep <= 0) return false;
+
+            return DateTimeOffset.TryParse(raw[..sep], null, System.Globalization.DateTimeStyles.RoundtripKind, out startedAt)
+                && Guid.TryParse(raw[(sep + 1)..], out id);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     public async Task<(ActivitySummary Activity, IReadOnlyList<ActivityLap> Laps, IReadOnlyList<ActivityBestEffort> BestEfforts)?> GetActivityDetailAsync(Guid id, CancellationToken ct = default)
@@ -391,7 +548,9 @@ public sealed class PostgresDatilyRepository(
                    elevation_gain_meters, elevation_loss_meters,
                    avg_pace_sec_per_km, gap_sec_per_km,
                    avg_hr, max_hr, avg_cadence, avg_power_watts, calories,
-                   trimp, aerobic_decoupling_pct, perceived_effort, notes,
+                   trimp, aerobic_decoupling_pct,
+                   primary_hr_zone, primary_hr_zone_seconds, primary_hr_zone_pct,
+                   perceived_effort, notes,
                    gear_id, start_lat, start_lon
             FROM activities
             WHERE id = @Id;
@@ -470,7 +629,16 @@ public sealed class PostgresDatilyRepository(
     public async Task<Guid> CreateGearAsync(CreateGearCommand command, CancellationToken ct = default)
     {
         await using var conn = await dbFactory.OpenConnectionAsync(ct);
-        return await conn.ExecuteScalarAsync<Guid>("""
+        await using var tx = await conn.BeginTransactionAsync(ct);
+
+        if (command.IsDefault)
+        {
+            await conn.ExecuteAsync(
+                "UPDATE gear SET is_default = FALSE WHERE is_default = TRUE;",
+                transaction: tx);
+        }
+
+        var id = await conn.ExecuteScalarAsync<Guid>("""
             INSERT INTO gear (name, brand, model, max_distance_km, initial_distance_km, is_default, purchased_at, notes)
             VALUES (@Name, @Brand, @Model, @MaxDistanceKm, @InitialDistanceKm, @IsDefault, @PurchasedAt, @Notes)
             RETURNING id;
@@ -484,7 +652,60 @@ public sealed class PostgresDatilyRepository(
             command.IsDefault,
             PurchasedAt = command.PurchasedAt?.ToDateTime(TimeOnly.MinValue),
             command.Notes
-        });
+        }, transaction: tx);
+
+        await tx.CommitAsync(ct);
+        return id;
+    }
+
+    public async Task<bool> UpdateGearAsync(Guid id, UpdateGearCommand command, CancellationToken ct = default)
+    {
+        await using var conn = await dbFactory.OpenConnectionAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+
+        if (command.IsDefault)
+        {
+            await conn.ExecuteAsync(
+                "UPDATE gear SET is_default = FALSE WHERE is_default = TRUE AND id <> @Id;",
+                new { Id = id },
+                transaction: tx);
+        }
+
+        var rows = await conn.ExecuteAsync("""
+            UPDATE gear
+            SET name = @Name,
+                brand = @Brand,
+                model = @Model,
+                max_distance_km = @MaxDistanceKm,
+                initial_distance_km = @InitialDistanceKm,
+                is_default = @IsDefault,
+                retired = @Retired,
+                purchased_at = @PurchasedAt,
+                notes = @Notes
+            WHERE id = @Id;
+            """, new
+        {
+            Id = id,
+            command.Name,
+            command.Brand,
+            command.Model,
+            command.MaxDistanceKm,
+            command.InitialDistanceKm,
+            command.IsDefault,
+            command.Retired,
+            PurchasedAt = command.PurchasedAt?.ToDateTime(TimeOnly.MinValue),
+            command.Notes
+        }, transaction: tx);
+
+        await tx.CommitAsync(ct);
+        return rows > 0;
+    }
+
+    public async Task<bool> DeleteGearAsync(Guid id, CancellationToken ct = default)
+    {
+        await using var conn = await dbFactory.OpenConnectionAsync(ct);
+        var rows = await conn.ExecuteAsync("DELETE FROM gear WHERE id = @Id;", new { Id = id });
+        return rows > 0;
     }
 
     public async Task<IReadOnlyList<ActivityBestEffort>> GetRecentBestEffortsAsync(int days, CancellationToken ct = default)
@@ -583,10 +804,209 @@ public sealed class PostgresDatilyRepository(
         return rows > 0;
     }
 
-    public async Task<bool> DeleteRaceGoalAsync(Guid id, CancellationToken ct = default)
+    public async Task<IReadOnlyDictionary<Guid, LinkedActivitySummary>> GetLinkedActivitiesByIdsAsync(IReadOnlyCollection<Guid> activityIds, CancellationToken ct = default)
+    {
+        if (activityIds.Count == 0)
+        {
+            return new Dictionary<Guid, LinkedActivitySummary>();
+        }
+
+        await using var conn = await dbFactory.OpenConnectionAsync(ct);
+        var rows = await conn.QueryAsync<LinkedActivitySummary>("""
+            SELECT id, name, started_at, distance_meters, elapsed_seconds, moving_seconds, avg_pace_sec_per_km, avg_hr
+            FROM activities
+            WHERE id = ANY(@Ids);
+            """, new { Ids = activityIds.ToArray() });
+
+        return rows.ToDictionary(r => r.Id);
+    }
+
+    public async Task<LinkRaceGoalResult> LinkRaceGoalActivityAsync(Guid goalId, Guid activityId, CancellationToken ct = default)
     {
         await using var conn = await dbFactory.OpenConnectionAsync(ct);
-        var rows = await conn.ExecuteAsync("DELETE FROM race_goals WHERE id = @Id;", new { Id = id });
+
+        var activityExists = await conn.ExecuteScalarAsync<bool>(
+            "SELECT EXISTS (SELECT 1 FROM activities WHERE id = @ActivityId);",
+            new { ActivityId = activityId });
+        if (!activityExists) return LinkRaceGoalResult.ActivityNotFound;
+
+        var rows = await conn.ExecuteAsync("""
+            UPDATE race_goals
+            SET completed_activity_id = @ActivityId,
+                status = 'completed',
+                updated_at = NOW()
+            WHERE id = @GoalId;
+            """, new { GoalId = goalId, ActivityId = activityId });
+
+        return rows > 0 ? LinkRaceGoalResult.Linked : LinkRaceGoalResult.GoalNotFound;
+    }
+
+    public async Task<bool> UnlinkRaceGoalActivityAsync(Guid goalId, CancellationToken ct = default)
+    {
+        await using var conn = await dbFactory.OpenConnectionAsync(ct);
+        var rows = await conn.ExecuteAsync("""
+            UPDATE race_goals
+            SET completed_activity_id = NULL,
+                status = 'active',
+                updated_at = NOW()
+            WHERE id = @GoalId;
+            """, new { GoalId = goalId });
+        return rows > 0;
+    }
+
+    private sealed record RaceGoalDeleteCheck(Guid Id, Guid? CompletedActivityId);
+
+    public async Task<DeleteRaceGoalResult> DeleteRaceGoalAsync(Guid id, CancellationToken ct = default)
+    {
+        await using var conn = await dbFactory.OpenConnectionAsync(ct);
+        var existing = await conn.QueryFirstOrDefaultAsync<RaceGoalDeleteCheck>(
+            "SELECT id, completed_activity_id FROM race_goals WHERE id = @Id;",
+            new { Id = id });
+
+        if (existing is null) return DeleteRaceGoalResult.NotFound;
+        if (existing.CompletedActivityId.HasValue) return DeleteRaceGoalResult.LinkedToActivity;
+
+        var rows = await conn.ExecuteAsync(
+            "DELETE FROM race_goals WHERE id = @Id AND completed_activity_id IS NULL;",
+            new { Id = id });
+
+        return rows > 0 ? DeleteRaceGoalResult.Deleted : DeleteRaceGoalResult.LinkedToActivity;
+    }
+
+    private static readonly Dictionary<string, double> StandardPersonalRecordDistances = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["5k"] = 5000.0,
+        ["10k"] = 10000.0,
+        ["21k"] = 21097.5,
+        ["42k"] = 42195.0
+    };
+
+    private sealed record PersonalRecordRow(
+        string DistanceKey,
+        double DistanceMeters,
+        int TimeSeconds,
+        DateOnly? RecordedDate,
+        Guid? ActivityId,
+        string? Notes,
+        DateTimeOffset UpdatedAt)
+    {
+        private PersonalRecordRow() : this(string.Empty, 0, 0, null, null, null, default) { }
+    }
+
+    public async Task<IReadOnlyList<PersonalRecordSummary>> GetPersonalRecordsAsync(CancellationToken ct = default)
+    {
+        await using var conn = await dbFactory.OpenConnectionAsync(ct);
+        var rows = (await conn.QueryAsync<PersonalRecordRow>("""
+            SELECT distance_key, distance_meters, time_seconds, recorded_date, activity_id, notes, updated_at
+            FROM personal_records
+            ORDER BY distance_meters ASC;
+            """)).ToList();
+
+        if (rows.Count == 0) return [];
+
+        var activityIds = rows
+            .Where(r => r.ActivityId.HasValue)
+            .Select(r => r.ActivityId!.Value)
+            .Distinct()
+            .ToList();
+
+        var linkedMap = await GetLinkedActivitiesByIdsAsync(activityIds, ct);
+
+        return rows.Select(r =>
+        {
+            LinkedActivitySummary? linked = null;
+            if (r.ActivityId.HasValue)
+            {
+                linkedMap.TryGetValue(r.ActivityId.Value, out linked);
+            }
+
+            // Linked PRs always reflect the linked activity's time.
+            var effectiveTime = linked?.MovingSeconds ?? r.TimeSeconds;
+            var effectiveDate = linked is not null
+                ? DateOnly.FromDateTime(linked.StartedAt.UtcDateTime)
+                : r.RecordedDate;
+
+            return new PersonalRecordSummary(
+                r.DistanceKey,
+                r.DistanceMeters,
+                effectiveTime,
+                effectiveDate,
+                r.ActivityId,
+                r.Notes,
+                r.UpdatedAt,
+                linked);
+        }).ToList();
+    }
+
+    public async Task<UpsertPersonalRecordResult> UpsertPersonalRecordAsync(
+        string distanceKey,
+        UpsertPersonalRecordCommand command,
+        CancellationToken ct = default)
+    {
+        var normalizedKey = distanceKey.Trim().ToLowerInvariant();
+        if (!StandardPersonalRecordDistances.TryGetValue(normalizedKey, out var distanceMeters))
+        {
+            return UpsertPersonalRecordResult.InvalidDistance;
+        }
+
+        await using var conn = await dbFactory.OpenConnectionAsync(ct);
+
+        int timeSeconds;
+        DateOnly? recordedDate = command.RecordedDate;
+
+        if (command.ActivityId.HasValue)
+        {
+            var activity = await conn.QueryFirstOrDefaultAsync<LinkedActivitySummary>("""
+                SELECT id, name, started_at, distance_meters, elapsed_seconds, moving_seconds, avg_pace_sec_per_km, avg_hr
+                FROM activities
+                WHERE id = @ActivityId;
+                """, new { ActivityId = command.ActivityId.Value });
+
+            if (activity is null) return UpsertPersonalRecordResult.ActivityNotFound;
+
+            timeSeconds = activity.MovingSeconds > 0 ? activity.MovingSeconds : activity.ElapsedSeconds;
+            if (timeSeconds <= 0) return UpsertPersonalRecordResult.InvalidTime;
+            recordedDate = DateOnly.FromDateTime(activity.StartedAt.UtcDateTime);
+        }
+        else
+        {
+            if (!command.TimeSeconds.HasValue || command.TimeSeconds.Value <= 0)
+            {
+                return UpsertPersonalRecordResult.InvalidTime;
+            }
+            timeSeconds = command.TimeSeconds.Value;
+        }
+
+        await conn.ExecuteAsync("""
+            INSERT INTO personal_records (distance_key, distance_meters, time_seconds, recorded_date, activity_id, notes, updated_at)
+            VALUES (@DistanceKey, @DistanceMeters, @TimeSeconds, @RecordedDate, @ActivityId, @Notes, NOW())
+            ON CONFLICT (distance_key) DO UPDATE SET
+                distance_meters = EXCLUDED.distance_meters,
+                time_seconds = EXCLUDED.time_seconds,
+                recorded_date = EXCLUDED.recorded_date,
+                activity_id = EXCLUDED.activity_id,
+                notes = EXCLUDED.notes,
+                updated_at = NOW();
+            """, new
+        {
+            DistanceKey = normalizedKey,
+            DistanceMeters = distanceMeters,
+            TimeSeconds = timeSeconds,
+            RecordedDate = recordedDate?.ToDateTime(TimeOnly.MinValue),
+            command.ActivityId,
+            command.Notes
+        });
+
+        return UpsertPersonalRecordResult.Saved;
+    }
+
+    public async Task<bool> DeletePersonalRecordAsync(string distanceKey, CancellationToken ct = default)
+    {
+        var normalizedKey = distanceKey.Trim().ToLowerInvariant();
+        await using var conn = await dbFactory.OpenConnectionAsync(ct);
+        var rows = await conn.ExecuteAsync(
+            "DELETE FROM personal_records WHERE distance_key = @DistanceKey;",
+            new { DistanceKey = normalizedKey });
         return rows > 0;
     }
 }

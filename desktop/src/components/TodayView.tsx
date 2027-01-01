@@ -2,21 +2,30 @@ import { useEffect, useState } from "react";
 import {
   ActivitySummary,
   AthleteHeartRateProfile,
+  DailyHealthRow,
+  PersonalRecordSummary,
   RaceGoalProgress,
   TrainingLoadPoint,
+  computePaceForDistance,
   fetchActivityStreams,
+  formatDistanceKm,
   formatDuration,
-  formatPace
+  formatPace,
+  formatShortDuration,
+  formatSleepDuration
 } from "../api";
-import { HrZoneTime, computeHrZones } from "../hrZones";
+import { HR_ZONES_META, HrZoneTime, computeHrZones, getHrZoneMeta } from "../hrZones";
+import { PR_DISTANCES } from "./GoalsView";
 
 interface TodayViewProps {
   activities: ActivitySummary[];
   load: TrainingLoadPoint[];
+  dailyHealth: DailyHealthRow[];
   raceGoals: RaceGoalProgress[];
+  personalRecords: PersonalRecordSummary[];
   hrProfile: AthleteHeartRateProfile | null;
   onOpenActivity: (id: string) => void;
-  onNavigate: (tab: "today" | "activities" | "progress") => void;
+  onNavigate: (tab: "today" | "activities" | "goals" | "progress") => void;
 }
 
 function tsbLabel(tsb: number): { text: string; tone: "good" | "neutral" | "warn" } {
@@ -34,6 +43,40 @@ function freshnessScore(tsb: number): number {
   return Math.max(0, Math.min(10, (tsb + 40) / 6));
 }
 
+/**
+ * Estimates remaining recovery hours from the latest activity's load (TRIMP or duration),
+ * current TSB, and elapsed hours since that session ended.
+ */
+function estimateRecoveryHours(
+  latestActivity: ActivitySummary | null,
+  latestLoad: TrainingLoadPoint | null
+): number | null {
+  if (!latestActivity) return null;
+  const baseHours =
+    latestActivity.trimp != null && latestActivity.trimp > 0
+      ? Math.max(6, Math.min(72, latestActivity.trimp * 0.28))
+      : Math.max(6, Math.min(48, (latestActivity.movingSeconds / 3600) * 18));
+
+  const tsbAdjust =
+    latestLoad == null
+      ? 0
+      : latestLoad.tsb < -15
+        ? Math.min(8, (-15 - latestLoad.tsb) * 0.35)
+        : latestLoad.tsb > 5
+          ? -Math.min(4, (latestLoad.tsb - 5) * 0.2)
+          : 0;
+
+  const endMs = new Date(latestActivity.startedAt).getTime() + latestActivity.elapsedSeconds * 1000;
+  const elapsedHours = Math.max(0, (Date.now() - endMs) / 3_600_000);
+  return Math.max(0, Math.round(baseHours + tsbAdjust - elapsedHours));
+}
+
+function formatHealthDateSub(isoDate: string): string {
+  const datePart = isoDate.slice(0, 10);
+  const d = new Date(datePart + "T00:00:00");
+  return d.toLocaleDateString("es-ES", { day: "numeric", month: "short" });
+}
+
 function startOfWeek(now: Date): Date {
   const daysSinceMonday = (now.getDay() + 6) % 7;
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysSinceMonday);
@@ -41,10 +84,7 @@ function startOfWeek(now: Date): Date {
 
 function formatGap(gapSec: number | null): string {
   if (gapSec == null) return "Sin estimación reciente";
-  const abs = Math.abs(Math.round(gapSec));
-  const m = Math.floor(abs / 60);
-  const s = abs % 60;
-  const formatted = m > 0 ? `${m}:${s.toString().padStart(2, "0")}` : `${s}s`;
+  const formatted = formatShortDuration(gapSec);
   return gapSec <= 0 ? `${formatted} por delante del objetivo` : `${formatted} por recortar`;
 }
 
@@ -118,10 +158,27 @@ interface DayActivityProps {
 }
 
 function DayActivity({ activity, hrProfile, onOpen }: DayActivityProps) {
+  const precomputedZone = (() => {
+    const meta = getHrZoneMeta(activity.primaryHrZone);
+    if (!meta || activity.primaryHrZoneSeconds == null || activity.primaryHrZonePct == null) return null;
+    return {
+      label: meta.label,
+      floor: 0,
+      seconds: activity.primaryHrZoneSeconds,
+      pct: activity.primaryHrZonePct,
+      color: meta.color
+    } satisfies HrZoneTime;
+  })();
+
   // undefined while loading, null when there is no heart rate data.
-  const [topZone, setTopZone] = useState<HrZoneTime | null | undefined>(undefined);
+  const [topZone, setTopZone] = useState<HrZoneTime | null | undefined>(precomputedZone ?? undefined);
 
   useEffect(() => {
+    if (precomputedZone) {
+      setTopZone(precomputedZone);
+      return;
+    }
+
     let cancelled = false;
     setTopZone(undefined);
     fetchActivityStreams(activity.id)
@@ -136,7 +193,7 @@ function DayActivity({ activity, hrProfile, onOpen }: DayActivityProps) {
     return () => {
       cancelled = true;
     };
-  }, [activity.id, hrProfile]);
+  }, [activity.id, activity.primaryHrZone, activity.primaryHrZoneSeconds, activity.primaryHrZonePct, hrProfile]);
 
   return (
     <button className="latest-run" onClick={() => onOpen(activity.id)}>
@@ -189,7 +246,16 @@ function DayActivity({ activity, hrProfile, onOpen }: DayActivityProps) {
   );
 }
 
-export function TodayView({ activities, load, raceGoals, hrProfile, onOpenActivity, onNavigate }: TodayViewProps) {
+export function TodayView({
+  activities,
+  load,
+  dailyHealth,
+  raceGoals,
+  personalRecords,
+  hrProfile,
+  onOpenActivity,
+  onNavigate
+}: TodayViewProps) {
   const latestLoad = load.length > 0 ? load[load.length - 1] : null;
 
   const weekStart = startOfWeek(new Date());
@@ -197,14 +263,31 @@ export function TodayView({ activities, load, raceGoals, hrProfile, onOpenActivi
   const weekKm = weekRuns.reduce((sum, a) => sum + a.distanceMeters / 1000, 0);
 
   // Activities arrive newest first; the last training day is shown in chronological order.
-  const lastDay = activities.length > 0 ? new Date(activities[0].startedAt) : null;
+  const latestActivity = activities.length > 0 ? activities[0] : null;
+  const lastDay = latestActivity ? new Date(latestActivity.startedAt) : null;
   const lastDayRuns = activities
     .filter((a) => new Date(a.startedAt).toDateString() === lastDay?.toDateString())
     .reverse();
 
-  const primaryGoal = raceGoals.find((g) => g.goal.isPrimary && g.goal.status === "active")
-    ?? raceGoals.find((g) => g.goal.status === "active")
-    ?? null;
+  const latestVo2Row = dailyHealth.find((d) => d.vo2_max != null) ?? null;
+  const latestHrvRow = dailyHealth.find((d) => d.hrv_avg_ms != null) ?? null;
+  const latestSleepRow = dailyHealth.find((d) => d.sleep_seconds != null && d.sleep_seconds > 0) ?? null;
+  const recoveryHours = estimateRecoveryHours(latestActivity, latestLoad);
+
+  const prByKey = new Map(personalRecords.map((pr) => [pr.distanceKey, pr]));
+
+  const zoneFloors = [
+    hrProfile?.zone1Floor ?? 100,
+    hrProfile?.zone2Floor ?? 125,
+    hrProfile?.zone3Floor ?? 145,
+    hrProfile?.zone4Floor ?? 165,
+    hrProfile?.zone5Floor ?? 180
+  ];
+
+  const upcomingGoals = raceGoals.filter(
+    (g) => g.goal.status === "active" && g.daysRemaining >= 0 && !g.goal.completedActivityId
+  );
+  const primaryGoal = upcomingGoals.find((g) => g.goal.isPrimary) ?? upcomingGoals[0] ?? null;
 
   return (
     <div className="stack">
@@ -219,11 +302,62 @@ export function TodayView({ activities, load, raceGoals, hrProfile, onOpenActivi
         </div>
       </section>
 
+      <section className="card">
+        <div className="card-header">
+          <div>
+            <h2>Salud y recuperación</h2>
+            <p className="muted">Últimos indicadores fisiológicos y recuperación estimada.</p>
+          </div>
+        </div>
+        <div className="health-grid">
+          <div className="health-tile">
+            <span className="kpi-label">VO2 max</span>
+            <strong className="kpi-value">
+              {latestVo2Row?.vo2_max != null ? latestVo2Row.vo2_max.toFixed(1) : "—"}
+            </strong>
+            <span className="kpi-sub">
+              {latestVo2Row ? `ml/kg/min · ${formatHealthDateSub(latestVo2Row.date)}` : "Sin datos"}
+            </span>
+          </div>
+
+          <div className="health-tile">
+            <span className="kpi-label">Tiempo de recuperación</span>
+            <strong className={`kpi-value ${recoveryHours === 0 ? "text-good" : ""}`}>
+              {recoveryHours == null ? "—" : recoveryHours === 0 ? "Recuperado" : `${recoveryHours} h`}
+            </strong>
+            <span className="kpi-sub">
+              {recoveryHours == null ? "Sin sesiones recientes" : "Estimado según carga reciente"}
+            </span>
+          </div>
+
+          {latestHrvRow?.hrv_avg_ms != null && (
+            <div className="health-tile">
+              <span className="kpi-label">HRV</span>
+              <strong className="kpi-value">{Math.round(latestHrvRow.hrv_avg_ms)} ms</strong>
+              <span className="kpi-sub">
+                {latestHrvRow.hrv_status ? `${latestHrvRow.hrv_status} · ` : ""}
+                {formatHealthDateSub(latestHrvRow.date)}
+              </span>
+            </div>
+          )}
+
+          <div className="health-tile">
+            <span className="kpi-label">Duración del sueño</span>
+            <strong className="kpi-value">{formatSleepDuration(latestSleepRow?.sleep_seconds ?? null)}</strong>
+            <span className="kpi-sub">
+              {latestSleepRow
+                ? `${latestSleepRow.sleep_score != null ? `Nota ${latestSleepRow.sleep_score} · ` : ""}${formatHealthDateSub(latestSleepRow.date)}`
+                : "Sin datos"}
+            </span>
+          </div>
+        </div>
+      </section>
+
       <div className="two-col">
         <section className="card spotlight-card">
           <div className="card-header">
             <h2>Objetivo principal</h2>
-            <button className="btn-ghost" onClick={() => onNavigate("progress")}>
+            <button className="btn-ghost" onClick={() => onNavigate("goals")}>
               Gestionar objetivos →
             </button>
           </div>
@@ -234,7 +368,7 @@ export function TodayView({ activities, load, raceGoals, hrProfile, onOpenActivi
                 <div>
                   <h3 className="goal-title">{primaryGoal.goal.name}</h3>
                   <p className="muted">
-                    {(primaryGoal.goal.distanceMeters / 1000).toFixed(1)} km ·{" "}
+                    {formatDistanceKm(primaryGoal.goal.distanceMeters)} ·{" "}
                     {new Date(primaryGoal.goal.raceDate + "T00:00:00").toLocaleDateString()}
                   </p>
                 </div>
@@ -276,10 +410,10 @@ export function TodayView({ activities, load, raceGoals, hrProfile, onOpenActivi
           ) : (
             <div className="empty-box">
               <p className="empty">
-                Aún no has marcado ningún objetivo (por ejemplo, <em>10K Pamplona · 33:00</em>).
+                No tienes ningún objetivo próximo activo (por ejemplo, <em>10K Pamplona · 33:00</em>).
               </p>
-              <button className="btn-primary" onClick={() => onNavigate("progress")}>
-                Crear objetivo de carrera
+              <button className="btn-primary" onClick={() => onNavigate("goals")}>
+                Ir a Objetivos
               </button>
             </div>
           )}
@@ -307,6 +441,90 @@ export function TodayView({ activities, load, raceGoals, hrProfile, onOpenActivi
           ) : (
             <p className="empty">No hay carreras importadas todavía.</p>
           )}
+        </section>
+      </div>
+
+      <div className="two-col">
+        <section className="card">
+          <div className="card-header">
+            <div>
+              <h2>Mejores tiempos</h2>
+              <p className="muted">Tus marcas en 5K, 10K, 21K y 42K.</p>
+            </div>
+            <button className="btn-ghost" onClick={() => onNavigate("goals")}>
+              Gestionar →
+            </button>
+          </div>
+
+          <div className="pr-mini-grid">
+            {PR_DISTANCES.map((dist) => {
+              const pr = prByKey.get(dist.key);
+              const pace = pr ? computePaceForDistance(pr.timeSeconds, dist.meters) : null;
+              const linked = pr?.linkedActivity ?? null;
+
+              if (linked && pr) {
+                return (
+                  <button
+                    key={dist.key}
+                    type="button"
+                    className="pr-mini-tile clickable"
+                    onClick={() => onOpenActivity(linked.id)}
+                  >
+                    <div className="pr-mini-head">
+                      <span className="kpi-label">{dist.label}</span>
+                      <span className="linked-activity-cta">Ver →</span>
+                    </div>
+                    <strong className="pr-mini-time">{formatDuration(pr.timeSeconds)}</strong>
+                    <span className="kpi-sub">{formatPace(pace)}</span>
+                    <span className="kpi-sub pr-mini-act">{linked.name}</span>
+                  </button>
+                );
+              }
+
+              return (
+                <div key={dist.key} className="pr-mini-tile">
+                  <div className="pr-mini-head">
+                    <span className="kpi-label">{dist.label}</span>
+                    {pr && <span className="mini-tag">Manual</span>}
+                  </div>
+                  <strong className="pr-mini-time">{pr ? formatDuration(pr.timeSeconds) : "—"}</strong>
+                  <span className="kpi-sub">
+                    {pr ? formatPace(pace) : "Sin marca"}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        <section className="card">
+          <div className="card-header">
+            <div>
+              <h2>Zonas de frecuencia cardíaca</h2>
+              <p className="muted">
+                {hrProfile
+                  ? `FC reposo ${hrProfile.restingHr} bpm · FC máx ${hrProfile.maxHr} bpm${hrProfile.lactateThresholdHr ? ` · Umbral ${hrProfile.lactateThresholdHr} bpm` : ""}`
+                  : "Umbrales por defecto (sincroniza Garmin para usar tus zonas)"}
+              </p>
+            </div>
+          </div>
+
+          <div className="hr-thresholds-list">
+            {HR_ZONES_META.map((meta, idx) => {
+              const floor = zoneFloors[idx];
+              const ceiling = idx < 4 ? zoneFloors[idx + 1] - 1 : null;
+              const rangeText = ceiling != null ? `${floor} – ${ceiling} bpm` : `≥ ${floor} bpm`;
+              return (
+                <div key={meta.zone} className="hr-threshold-row">
+                  <span className="row-gap">
+                    <span className="zone-dot" style={{ background: meta.color }} />
+                    <strong>{meta.label}</strong>
+                  </span>
+                  <span className="hr-threshold-range">{rangeText}</span>
+                </div>
+              );
+            })}
+          </div>
         </section>
       </div>
     </div>

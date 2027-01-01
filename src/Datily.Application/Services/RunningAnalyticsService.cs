@@ -40,6 +40,52 @@ public sealed class RunningAnalyticsService(DatilyOptions options)
         return Math.Round(trimp, 1);
     }
 
+    public PrimaryHrZoneSummary? ComputePrimaryHrZone(
+        ActivityStreamData streams,
+        AthleteHeartRateProfile? hrProfile = null)
+    {
+        if (streams.SampleCount < 2 || streams.HeartRate.Count < 2) return null;
+
+        var z2 = hrProfile?.Zone2Floor ?? 125;
+        var z3 = hrProfile?.Zone3Floor ?? 145;
+        var z4 = hrProfile?.Zone4Floor ?? 165;
+        var z5 = hrProfile?.Zone5Floor ?? 180;
+
+        Span<int> zoneSeconds = stackalloc int[5];
+        var totalSeconds = 0;
+        var count = Math.Min(streams.SampleCount, Math.Min(streams.HeartRate.Count, streams.Timestamps.Count));
+
+        for (var i = 1; i < count; i++)
+        {
+            var hr = streams.HeartRate[i];
+            var dt = Math.Clamp(streams.Timestamps[i] - streams.Timestamps[i - 1], 0, 15);
+            if (!hr.HasValue || hr.Value <= 0 || dt <= 0) continue;
+
+            var zoneIdx = hr.Value >= z5 ? 4
+                : hr.Value >= z4 ? 3
+                : hr.Value >= z3 ? 2
+                : hr.Value >= z2 ? 1
+                : 0;
+
+            zoneSeconds[zoneIdx] += dt;
+            totalSeconds += dt;
+        }
+
+        if (totalSeconds <= 0) return null;
+
+        var bestIdx = 0;
+        for (var i = 1; i < 5; i++)
+        {
+            if (zoneSeconds[i] > zoneSeconds[bestIdx])
+            {
+                bestIdx = i;
+            }
+        }
+
+        var pct = Math.Round((zoneSeconds[bestIdx] / (double)totalSeconds) * 100.0, 1);
+        return new PrimaryHrZoneSummary((short)(bestIdx + 1), zoneSeconds[bestIdx], pct);
+    }
+
     public double? ComputeGradeAdjustedPace(ActivityStreamData streams)
     {
         if (streams.SampleCount < 10) return null;
@@ -317,7 +363,8 @@ public sealed class RunningAnalyticsService(DatilyOptions options)
     public RaceGoalProgress EvaluateRaceGoal(
         RaceGoalSummary goal,
         IReadOnlyList<ActivityBestEffort> recentBestEfforts,
-        DateOnly today)
+        DateOnly today,
+        LinkedActivitySummary? linkedActivity = null)
     {
         var daysRemaining = goal.RaceDate.DayNumber - today.DayNumber;
         var targetPace = goal.DistanceMeters > 0
@@ -351,12 +398,30 @@ public sealed class RunningAnalyticsService(DatilyOptions options)
             ? Math.Round(gapSeconds.Value / (goal.DistanceMeters / 1000.0), 1)
             : null;
 
+        double? linkedTimeGapSeconds = null;
+        double? linkedPaceGapSecPerKm = null;
+        if (linkedActivity is not null)
+        {
+            linkedTimeGapSeconds = linkedActivity.MovingSeconds - goal.TargetTimeSeconds;
+            // Compute actual pace against the official goal distance (GPS tracks typically measure slightly longer).
+            var actualPaceForGoalDistance = goal.DistanceMeters > 0
+                ? Math.Round(linkedActivity.MovingSeconds / (goal.DistanceMeters / 1000.0), 1)
+                : (double?)null;
+            if (actualPaceForGoalDistance.HasValue && targetPace > 0)
+            {
+                linkedPaceGapSecPerKm = Math.Round(actualPaceForGoalDistance.Value - targetPace, 1);
+            }
+        }
+
         return new RaceGoalProgress(
             Goal: goal,
             DaysRemaining: daysRemaining,
             TargetPaceSecPerKm: targetPace,
             CurrentEstimate: bestPrediction,
             GapSeconds: gapSeconds,
-            GapSecPerKm: gapSecPerKm);
+            GapSecPerKm: gapSecPerKm,
+            LinkedActivity: linkedActivity,
+            LinkedTimeGapSeconds: linkedTimeGapSeconds,
+            LinkedPaceGapSecPerKm: linkedPaceGapSecPerKm);
     }
 }

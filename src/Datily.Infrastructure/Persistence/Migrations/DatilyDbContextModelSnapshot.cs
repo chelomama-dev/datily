@@ -115,6 +115,18 @@ namespace Datily.Infrastructure.Persistence.Migrations
                         .HasColumnType("smallint")
                         .HasColumnName("perceived_effort");
 
+                    b.Property<short?>("PrimaryHrZone")
+                        .HasColumnType("smallint")
+                        .HasColumnName("primary_hr_zone");
+
+                    b.Property<double?>("PrimaryHrZonePct")
+                        .HasColumnType("double precision")
+                        .HasColumnName("primary_hr_zone_pct");
+
+                    b.Property<int?>("PrimaryHrZoneSeconds")
+                        .HasColumnType("integer")
+                        .HasColumnName("primary_hr_zone_seconds");
+
                     b.Property<string>("SportType")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -150,15 +162,35 @@ namespace Datily.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("AvgHr")
+                        .HasDatabaseName("idx_activities_avg_hr");
+
+                    b.HasIndex("AvgPaceSecPerKm")
+                        .HasDatabaseName("idx_activities_avg_pace_sec_per_km");
+
+                    b.HasIndex("DistanceMeters")
+                        .HasDatabaseName("idx_activities_distance_meters");
+
+                    b.HasIndex("ElevationGainMeters")
+                        .HasDatabaseName("idx_activities_elevation_gain_meters");
+
                     b.HasIndex("GarminActivityId")
                         .IsUnique();
 
                     b.HasIndex("GearId")
                         .HasDatabaseName("idx_activities_gear_id");
 
-                    b.HasIndex("StartedAt")
+                    b.HasIndex("StartedAt", "Id")
                         .IsDescending()
-                        .HasDatabaseName("idx_activities_started_at");
+                        .HasDatabaseName("idx_activities_started_at_id");
+
+                    b.HasIndex("PrimaryHrZone", "StartedAt", "Id")
+                        .IsDescending(false, true, true)
+                        .HasDatabaseName("idx_activities_primary_hr_zone_started_at");
+
+                    b.HasIndex("SportType", "StartedAt", "Id")
+                        .IsDescending(false, true, true)
+                        .HasDatabaseName("idx_activities_sport_type_started_at");
 
                     b.ToTable("activities", null, t =>
                         {
@@ -682,6 +714,51 @@ namespace Datily.Infrastructure.Persistence.Migrations
                     b.ToTable("gear", (string)null);
                 });
 
+            modelBuilder.Entity("Datily.Domain.Entities.PersonalRecord", b =>
+                {
+                    b.Property<string>("DistanceKey")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("distance_key");
+
+                    b.Property<Guid?>("ActivityId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("activity_id");
+
+                    b.Property<double>("DistanceMeters")
+                        .HasColumnType("double precision")
+                        .HasColumnName("distance_meters");
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("text")
+                        .HasColumnName("notes");
+
+                    b.Property<DateOnly?>("RecordedDate")
+                        .HasColumnType("date")
+                        .HasColumnName("recorded_date");
+
+                    b.Property<int>("TimeSeconds")
+                        .HasColumnType("integer")
+                        .HasColumnName("time_seconds");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("NOW()");
+
+                    b.HasKey("DistanceKey");
+
+                    b.HasIndex("ActivityId");
+
+                    b.ToTable("personal_records", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_personal_records_distance_positive", "distance_meters > 0");
+
+                            t.HasCheckConstraint("ck_personal_records_time_positive", "time_seconds > 0");
+                        });
+                });
+
             modelBuilder.Entity("Datily.Domain.Entities.RaceGoal", b =>
                 {
                     b.Property<Guid>("Id")
@@ -804,6 +881,16 @@ namespace Datily.Infrastructure.Persistence.Migrations
                         .WithMany("AiInsights")
                         .HasForeignKey("ActivityId")
                         .OnDelete(DeleteBehavior.Cascade);
+
+                    b.Navigation("Activity");
+                });
+
+            modelBuilder.Entity("Datily.Domain.Entities.PersonalRecord", b =>
+                {
+                    b.HasOne("Datily.Domain.Entities.Activity", "Activity")
+                        .WithMany()
+                        .HasForeignKey("ActivityId")
+                        .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("Activity");
                 });

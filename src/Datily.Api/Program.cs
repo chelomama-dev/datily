@@ -115,8 +115,44 @@ app.MapGet("/api/profile/hr-zones", async (IDatilyRepository repo, CancellationT
     return profile is null ? Results.NotFound() : Results.Ok(profile);
 });
 
-app.MapGet("/api/activities", async (IDatilyRepository repo, int limit = 30, int offset = 0, CancellationToken ct = default) =>
-    Results.Ok(await repo.GetActivitiesAsync(limit, offset, ct)));
+app.MapGet("/api/activities", async (
+    IDatilyRepository repo,
+    int limit = 30,
+    string? cursor = null,
+    string? search = null,
+    string? sportType = null,
+    short? primaryHrZone = null,
+    DateOnly? fromDate = null,
+    DateOnly? toDate = null,
+    double? minDistanceMeters = null,
+    double? maxDistanceMeters = null,
+    int? minAvgHr = null,
+    int? maxAvgHr = null,
+    double? minPaceSecPerKm = null,
+    double? maxPaceSecPerKm = null,
+    double? minElevationGainMeters = null,
+    double? maxElevationGainMeters = null,
+    CancellationToken ct = default) =>
+{
+    var query = new ActivityFilterQuery(
+        Limit: limit,
+        Cursor: cursor,
+        Search: search,
+        SportType: sportType,
+        PrimaryHrZone: primaryHrZone,
+        FromDate: fromDate,
+        ToDate: toDate,
+        MinDistanceMeters: minDistanceMeters,
+        MaxDistanceMeters: maxDistanceMeters,
+        MinAvgHr: minAvgHr,
+        MaxAvgHr: maxAvgHr,
+        MinPaceSecPerKm: minPaceSecPerKm,
+        MaxPaceSecPerKm: maxPaceSecPerKm,
+        MinElevationGainMeters: minElevationGainMeters,
+        MaxElevationGainMeters: maxElevationGainMeters);
+
+    return Results.Ok(await repo.GetActivitiesAsync(query, ct));
+});
 
 app.MapGet("/api/activities/{id:guid}", async (Guid id, IDatilyRepository repo, CancellationToken ct) =>
 {
@@ -143,8 +179,30 @@ app.MapGet("/api/gear", async (IDatilyRepository repo, CancellationToken ct) =>
 
 app.MapPost("/api/gear", async (CreateGearCommand command, IDatilyRepository repo, CancellationToken ct) =>
 {
+    if (string.IsNullOrWhiteSpace(command.Name) || command.MaxDistanceKm <= 0 || command.InitialDistanceKm < 0)
+    {
+        return Results.BadRequest(new { error = "Name, positive MaxDistanceKm, and non-negative InitialDistanceKm are required." });
+    }
+
     var id = await repo.CreateGearAsync(command, ct);
     return Results.Created($"/api/gear/{id}", new { id });
+});
+
+app.MapPut("/api/gear/{id:guid}", async (Guid id, UpdateGearCommand command, IDatilyRepository repo, CancellationToken ct) =>
+{
+    if (string.IsNullOrWhiteSpace(command.Name) || command.MaxDistanceKm <= 0 || command.InitialDistanceKm < 0)
+    {
+        return Results.BadRequest(new { error = "Name, positive MaxDistanceKm, and non-negative InitialDistanceKm are required." });
+    }
+
+    var updated = await repo.UpdateGearAsync(id, command, ct);
+    return updated ? Results.NoContent() : Results.NotFound();
+});
+
+app.MapDelete("/api/gear/{id:guid}", async (Guid id, IDatilyRepository repo, CancellationToken ct) =>
+{
+    var deleted = await repo.DeleteGearAsync(id, ct);
+    return deleted ? Results.NoContent() : Results.NotFound();
 });
 
 app.MapGet("/api/race-goals", async (
@@ -155,10 +213,24 @@ app.MapGet("/api/race-goals", async (
 {
     var goals = await repo.GetRaceGoalsAsync(ct);
     var recentEfforts = await repo.GetRecentBestEffortsAsync(effortWindowDays ?? 90, ct);
+    var linkedIds = goals
+        .Where(g => g.CompletedActivityId.HasValue)
+        .Select(g => g.CompletedActivityId!.Value)
+        .Distinct()
+        .ToList();
+    var linkedActivities = await repo.GetLinkedActivitiesByIdsAsync(linkedIds, ct);
     var today = DateOnly.FromDateTime(DateTime.UtcNow);
 
     var evaluated = goals
-        .Select(g => analytics.EvaluateRaceGoal(g, recentEfforts, today))
+        .Select(g =>
+        {
+            LinkedActivitySummary? linked = null;
+            if (g.CompletedActivityId.HasValue)
+            {
+                linkedActivities.TryGetValue(g.CompletedActivityId.Value, out linked);
+            }
+            return analytics.EvaluateRaceGoal(g, recentEfforts, today, linked);
+        })
         .ToList();
 
     return Results.Ok(evaluated);
@@ -186,9 +258,64 @@ app.MapPut("/api/race-goals/{id:guid}", async (Guid id, UpdateRaceGoalCommand co
     return updated ? Results.NoContent() : Results.NotFound();
 });
 
+app.MapPost("/api/race-goals/{id:guid}/link", async (Guid id, LinkRaceGoalActivityCommand command, IDatilyRepository repo, CancellationToken ct) =>
+{
+    if (command.ActivityId == Guid.Empty)
+    {
+        return Results.BadRequest(new { error = "A valid ActivityId is required." });
+    }
+
+    var result = await repo.LinkRaceGoalActivityAsync(id, command.ActivityId, ct);
+    return result switch
+    {
+        LinkRaceGoalResult.Linked => Results.NoContent(),
+        LinkRaceGoalResult.GoalNotFound => Results.NotFound(new { error = "Race goal not found." }),
+        LinkRaceGoalResult.ActivityNotFound => Results.NotFound(new { error = "Activity not found." }),
+        _ => Results.BadRequest()
+    };
+});
+
+app.MapDelete("/api/race-goals/{id:guid}/link", async (Guid id, IDatilyRepository repo, CancellationToken ct) =>
+{
+    var unlinked = await repo.UnlinkRaceGoalActivityAsync(id, ct);
+    return unlinked ? Results.NoContent() : Results.NotFound();
+});
+
 app.MapDelete("/api/race-goals/{id:guid}", async (Guid id, IDatilyRepository repo, CancellationToken ct) =>
 {
-    var deleted = await repo.DeleteRaceGoalAsync(id, ct);
+    var result = await repo.DeleteRaceGoalAsync(id, ct);
+    return result switch
+    {
+        DeleteRaceGoalResult.Deleted => Results.NoContent(),
+        DeleteRaceGoalResult.NotFound => Results.NotFound(),
+        DeleteRaceGoalResult.LinkedToActivity => Results.Conflict(new { error = "Cannot delete a race goal linked to an activity. Unlink it first." }),
+        _ => Results.BadRequest()
+    };
+});
+
+app.MapGet("/api/personal-records", async (IDatilyRepository repo, CancellationToken ct) =>
+    Results.Ok(await repo.GetPersonalRecordsAsync(ct)));
+
+app.MapPut("/api/personal-records/{distanceKey}", async (
+    string distanceKey,
+    UpsertPersonalRecordCommand command,
+    IDatilyRepository repo,
+    CancellationToken ct) =>
+{
+    var result = await repo.UpsertPersonalRecordAsync(distanceKey, command, ct);
+    return result switch
+    {
+        UpsertPersonalRecordResult.Saved => Results.NoContent(),
+        UpsertPersonalRecordResult.InvalidDistance => Results.BadRequest(new { error = "DistanceKey must be one of: 5k, 10k, 21k, 42k." }),
+        UpsertPersonalRecordResult.InvalidTime => Results.BadRequest(new { error = "A positive TimeSeconds or valid ActivityId is required." }),
+        UpsertPersonalRecordResult.ActivityNotFound => Results.NotFound(new { error = "Activity not found." }),
+        _ => Results.BadRequest()
+    };
+});
+
+app.MapDelete("/api/personal-records/{distanceKey}", async (string distanceKey, IDatilyRepository repo, CancellationToken ct) =>
+{
+    var deleted = await repo.DeletePersonalRecordAsync(distanceKey, ct);
     return deleted ? Results.NoContent() : Results.NotFound();
 });
 

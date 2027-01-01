@@ -107,6 +107,9 @@ internal sealed class ActivityConfiguration : IEntityTypeConfiguration<Activity>
         builder.Property(x => x.Calories).HasColumnName("calories");
         builder.Property(x => x.Trimp).HasColumnName("trimp");
         builder.Property(x => x.AerobicDecouplingPct).HasColumnName("aerobic_decoupling_pct");
+        builder.Property(x => x.PrimaryHrZone).HasColumnName("primary_hr_zone");
+        builder.Property(x => x.PrimaryHrZoneSeconds).HasColumnName("primary_hr_zone_seconds");
+        builder.Property(x => x.PrimaryHrZonePct).HasColumnName("primary_hr_zone_pct");
         builder.Property(x => x.PerceivedEffort).HasColumnName("perceived_effort");
         builder.Property(x => x.Notes).HasColumnName("notes");
         builder.Property(x => x.GearId).HasColumnName("gear_id");
@@ -121,9 +124,23 @@ internal sealed class ActivityConfiguration : IEntityTypeConfiguration<Activity>
             .HasDefaultValueSql("NOW()");
 
         builder.HasIndex(x => x.GarminActivityId).IsUnique();
-        builder.HasIndex(x => x.StartedAt)
-            .HasDatabaseName("idx_activities_started_at")
-            .IsDescending();
+        builder.HasIndex(x => new { x.StartedAt, x.Id })
+            .HasDatabaseName("idx_activities_started_at_id")
+            .IsDescending(true, true);
+        builder.HasIndex(x => new { x.SportType, x.StartedAt, x.Id })
+            .HasDatabaseName("idx_activities_sport_type_started_at")
+            .IsDescending(false, true, true);
+        builder.HasIndex(x => new { x.PrimaryHrZone, x.StartedAt, x.Id })
+            .HasDatabaseName("idx_activities_primary_hr_zone_started_at")
+            .IsDescending(false, true, true);
+        builder.HasIndex(x => x.DistanceMeters)
+            .HasDatabaseName("idx_activities_distance_meters");
+        builder.HasIndex(x => x.AvgHr)
+            .HasDatabaseName("idx_activities_avg_hr");
+        builder.HasIndex(x => x.AvgPaceSecPerKm)
+            .HasDatabaseName("idx_activities_avg_pace_sec_per_km");
+        builder.HasIndex(x => x.ElevationGainMeters)
+            .HasDatabaseName("idx_activities_elevation_gain_meters");
         builder.HasIndex(x => x.GearId)
             .HasDatabaseName("idx_activities_gear_id");
 
@@ -375,6 +392,38 @@ internal sealed class RaceGoalConfiguration : IEntityTypeConfiguration<RaceGoal>
         builder.HasOne(x => x.CompletedActivity)
             .WithMany()
             .HasForeignKey(x => x.CompletedActivityId)
+            .OnDelete(DeleteBehavior.SetNull);
+    }
+}
+
+internal sealed class PersonalRecordConfiguration : IEntityTypeConfiguration<PersonalRecord>
+{
+    public void Configure(EntityTypeBuilder<PersonalRecord> builder)
+    {
+        builder.ToTable("personal_records", t =>
+        {
+            t.HasCheckConstraint("ck_personal_records_distance_positive", "distance_meters > 0");
+            t.HasCheckConstraint("ck_personal_records_time_positive", "time_seconds > 0");
+        });
+
+        builder.HasKey(x => x.DistanceKey);
+        builder.Property(x => x.DistanceKey)
+            .HasColumnName("distance_key")
+            .HasMaxLength(16)
+            .IsRequired();
+
+        builder.Property(x => x.DistanceMeters).HasColumnName("distance_meters");
+        builder.Property(x => x.TimeSeconds).HasColumnName("time_seconds");
+        builder.Property(x => x.RecordedDate).HasColumnName("recorded_date");
+        builder.Property(x => x.ActivityId).HasColumnName("activity_id");
+        builder.Property(x => x.Notes).HasColumnName("notes");
+        builder.Property(x => x.UpdatedAt)
+            .HasColumnName("updated_at")
+            .HasDefaultValueSql("NOW()");
+
+        builder.HasOne(x => x.Activity)
+            .WithMany()
+            .HasForeignKey(x => x.ActivityId)
             .OnDelete(DeleteBehavior.SetNull);
     }
 }

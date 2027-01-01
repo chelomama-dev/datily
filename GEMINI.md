@@ -19,6 +19,7 @@ Run the ones for what you touched before committing.
 - Backend follows **Clean Architecture** under `src/`: `Datily.Domain` → `Datily.Application` → `Datily.Infrastructure` → `Datily.Api`.
 - Do the work yourself in this session, including tasks that span backend and desktop. Use subagents only when the owner asks for them.
 - An API contract change also updates the client in `desktop/src/api.ts` and the affected views.
+- In the desktop UI, all create, edit, and delete actions must use a modal dialog (create/edit forms inside a dialog, delete actions behind a confirmation dialog).
 - Don't write design documents or plans in the repo. Explain a non-obvious decision in a comment next to the code or in the PR.
 - Code, comments, commits and docs are in English.
 - A new NuGet or npm package needs a reason in the PR. Check current docs before pinning a Microsoft, Azure or Garmin SDK version.
