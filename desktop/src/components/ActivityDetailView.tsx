@@ -455,7 +455,7 @@ export function ActivityDetailView({
             <SyncTrackChart
               title="Ritmo"
               unit="/km"
-              color="#38bdf8"
+              color="#e5b887"
               points={points}
               accessor={(p) => p.paceSecKm}
               invertY
@@ -663,10 +663,10 @@ function RouteMapSvg({
           );
         })}
 
-        <circle cx={start.x} cy={start.y} r={5.5} fill="#22c55e" stroke="#0b0f17" strokeWidth={2} />
-        <circle cx={end.x} cy={end.y} r={5.5} fill="#ef4444" stroke="#0b0f17" strokeWidth={2} />
+        <circle cx={start.x} cy={start.y} r={5.5} fill="#22c55e" stroke="#140b0e" strokeWidth={2} />
+        <circle cx={end.x} cy={end.y} r={5.5} fill="#ef4444" stroke="#140b0e" strokeWidth={2} />
         {hovered && (
-          <circle cx={hovered.x} cy={hovered.y} r={7} fill="#ffffff" stroke="#2563eb" strokeWidth={3} />
+          <circle cx={hovered.x} cy={hovered.y} r={7} fill="#ffffff" stroke="#a82d56" strokeWidth={3} />
         )}
       </svg>
       <div className="map-legend">
@@ -782,7 +782,7 @@ function SyncTrackChart({
           <line x1={hoverX} y1={0} x2={hoverX} y2={height} stroke="#94a3b8" strokeDasharray="3 3" strokeWidth={1} />
         )}
         {hoverX != null && hoverY != null && (
-          <circle cx={hoverX} cy={hoverY} r={4} fill={color} stroke="#0b0f17" strokeWidth={1.5} />
+          <circle cx={hoverX} cy={hoverY} r={4} fill={color} stroke="#140b0e" strokeWidth={1.5} />
         )}
       </svg>
     </div>
