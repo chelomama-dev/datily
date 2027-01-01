@@ -22,6 +22,9 @@ public sealed class Activity
     public int? Calories { get; set; }
     public double? Trimp { get; set; }
     public double? AerobicDecouplingPct { get; set; }
+    public short? PrimaryHrZone { get; set; }
+    public int? PrimaryHrZoneSeconds { get; set; }
+    public double? PrimaryHrZonePct { get; set; }
     public short? PerceivedEffort { get; set; }
     public string? Notes { get; set; }
     public Guid? GearId { get; set; }

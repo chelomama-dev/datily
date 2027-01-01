@@ -80,7 +80,7 @@ public sealed class SyncGarminServiceTests
             LastUsedHrProfile = hrProfile;
             return new ParsedFitActivity(
                 "running", DateTimeOffset.UtcNow, 1800, 1800, 6000, 40, 40, 300, 295,
-                150, 172, 176, null, 450, 65.0, 2.1, null, null,
+                150, 172, 176, null, 450, 65.0, 2.1, 3, 1200, 66.7, null, null,
                 new ActivityStreamData(0, [], [], [], [], [], [], [], [], []),
                 [], []);
         }
@@ -115,7 +115,7 @@ public sealed class SyncGarminServiceTests
         public Task<int> RecalculateTrainingLoadAsync(CancellationToken ct = default) => Task.FromResult(10);
         public Task RecordSyncSuccessAsync(CancellationToken ct = default) => Task.CompletedTask;
         public Task RecordSyncErrorAsync(string error, CancellationToken ct = default) => Task.CompletedTask;
-        public Task<IReadOnlyList<ActivitySummary>> GetActivitiesAsync(int limit, int offset, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<ActivitySummary>>([]);
+        public Task<PagedActivitiesResult> GetActivitiesAsync(ActivityFilterQuery query, CancellationToken ct = default) => Task.FromResult(new PagedActivitiesResult([], null, false, 0));
         public Task<(ActivitySummary Activity, IReadOnlyList<ActivityLap> Laps, IReadOnlyList<ActivityBestEffort> BestEfforts)?> GetActivityDetailAsync(Guid id, CancellationToken ct = default) => Task.FromResult<(ActivitySummary, IReadOnlyList<ActivityLap>, IReadOnlyList<ActivityBestEffort>)?>(null);
         public Task<object?> GetActivityStreamsRawAsync(Guid id, CancellationToken ct = default) => Task.FromResult<object?>(null);
         public Task<IReadOnlyList<ActivityBestEffort>> GetRecentBestEffortsAsync(int days, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<ActivityBestEffort>>([]);
@@ -123,9 +123,17 @@ public sealed class SyncGarminServiceTests
         public Task<IReadOnlyList<object>> GetDailyHealthAsync(int days, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<object>>([]);
         public Task<IReadOnlyList<object>> GetGearAsync(CancellationToken ct = default) => Task.FromResult<IReadOnlyList<object>>([]);
         public Task<Guid> CreateGearAsync(CreateGearCommand command, CancellationToken ct = default) => Task.FromResult(Guid.NewGuid());
+        public Task<bool> UpdateGearAsync(Guid id, UpdateGearCommand command, CancellationToken ct = default) => Task.FromResult(true);
+        public Task<bool> DeleteGearAsync(Guid id, CancellationToken ct = default) => Task.FromResult(true);
         public Task<IReadOnlyList<RaceGoalSummary>> GetRaceGoalsAsync(CancellationToken ct = default) => Task.FromResult<IReadOnlyList<RaceGoalSummary>>([]);
+        public Task<IReadOnlyDictionary<Guid, LinkedActivitySummary>> GetLinkedActivitiesByIdsAsync(IReadOnlyCollection<Guid> activityIds, CancellationToken ct = default) => Task.FromResult<IReadOnlyDictionary<Guid, LinkedActivitySummary>>(new Dictionary<Guid, LinkedActivitySummary>());
         public Task<Guid> CreateRaceGoalAsync(CreateRaceGoalCommand command, CancellationToken ct = default) => Task.FromResult(Guid.NewGuid());
         public Task<bool> UpdateRaceGoalAsync(Guid id, UpdateRaceGoalCommand command, CancellationToken ct = default) => Task.FromResult(true);
-        public Task<bool> DeleteRaceGoalAsync(Guid id, CancellationToken ct = default) => Task.FromResult(true);
+        public Task<LinkRaceGoalResult> LinkRaceGoalActivityAsync(Guid goalId, Guid activityId, CancellationToken ct = default) => Task.FromResult(LinkRaceGoalResult.Linked);
+        public Task<bool> UnlinkRaceGoalActivityAsync(Guid goalId, CancellationToken ct = default) => Task.FromResult(true);
+        public Task<DeleteRaceGoalResult> DeleteRaceGoalAsync(Guid id, CancellationToken ct = default) => Task.FromResult(DeleteRaceGoalResult.Deleted);
+        public Task<IReadOnlyList<PersonalRecordSummary>> GetPersonalRecordsAsync(CancellationToken ct = default) => Task.FromResult<IReadOnlyList<PersonalRecordSummary>>([]);
+        public Task<UpsertPersonalRecordResult> UpsertPersonalRecordAsync(string distanceKey, UpsertPersonalRecordCommand command, CancellationToken ct = default) => Task.FromResult(UpsertPersonalRecordResult.Saved);
+        public Task<bool> DeletePersonalRecordAsync(string distanceKey, CancellationToken ct = default) => Task.FromResult(true);
     }
 }

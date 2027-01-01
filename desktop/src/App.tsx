@@ -2,39 +2,45 @@ import { useEffect, useState } from "react";
 import {
   ActivitySummary,
   AthleteHeartRateProfile,
+  DailyHealthRow,
   GearItem,
   HealthStatus,
+  PersonalRecordSummary,
   RaceGoalProgress,
   TrainingLoadPoint,
   fetchActivities,
   fetchApiHealth,
+  fetchDailyHealth,
   fetchGear,
   fetchHrProfile,
+  fetchPersonalRecords,
   fetchRaceGoals,
   fetchTrainingLoad,
   triggerSync
 } from "./api";
 import { ActivitiesView } from "./components/ActivitiesView";
 import { ActivityDetailView } from "./components/ActivityDetailView";
+import { GoalsView } from "./components/GoalsView";
 import { ProgressView } from "./components/ProgressView";
 import { TodayView } from "./components/TodayView";
 
-type Tab = "today" | "activities" | "progress";
+type Tab = "today" | "activities" | "goals" | "progress";
 
-const PAGE_SIZE = 40;
+const RECENT_ACTIVITIES_LIMIT = 30;
 
 export default function App() {
   const [tab, setTab] = useState<Tab>("today");
   const [selectedActivityId, setSelectedActivityId] = useState<string | null>(null);
 
   const [health, setHealth] = useState<HealthStatus | null>(null);
-  const [activities, setActivities] = useState<ActivitySummary[]>([]);
-  const [hasMoreActivities, setHasMoreActivities] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const [recentActivities, setRecentActivities] = useState<ActivitySummary[]>([]);
+  const [syncVersion, setSyncVersion] = useState(0);
 
   const [loadDays, setLoadDays] = useState(90);
   const [load, setLoad] = useState<TrainingLoadPoint[]>([]);
+  const [dailyHealth, setDailyHealth] = useState<DailyHealthRow[]>([]);
   const [raceGoals, setRaceGoals] = useState<RaceGoalProgress[]>([]);
+  const [personalRecords, setPersonalRecords] = useState<PersonalRecordSummary[]>([]);
   const [gear, setGear] = useState<GearItem[]>([]);
   const [hrProfile, setHrProfile] = useState<AthleteHeartRateProfile | null>(null);
 
@@ -46,19 +52,23 @@ export default function App() {
       const h = await fetchApiHealth();
       setHealth(h);
       if (h.dbConfigured) {
-        const [acts, tl, goals, gearList, profile] = await Promise.all([
-          fetchActivities(PAGE_SIZE, 0),
+        const [actsPage, tl, healthRows, goals, prs, gearList, profile] = await Promise.all([
+          fetchActivities({ limit: RECENT_ACTIVITIES_LIMIT }),
           fetchTrainingLoad(days),
+          fetchDailyHealth(30),
           fetchRaceGoals(90),
+          fetchPersonalRecords(),
           fetchGear(),
           fetchHrProfile()
         ]);
-        setActivities(acts);
-        setHasMoreActivities(acts.length === PAGE_SIZE);
+        setRecentActivities(actsPage.items);
         setLoad(tl);
+        setDailyHealth(healthRows);
         setRaceGoals(goals);
+        setPersonalRecords(prs);
         setGear(gearList);
         setHrProfile(profile);
+        setSyncVersion((v) => v + 1);
       }
     } catch (err) {
       setStatusMsg(`API no accesible (${err instanceof Error ? err.message : "error"}). Ejecuta src/Datily.Api.`);
@@ -76,17 +86,6 @@ export default function App() {
       setLoad(tl);
     } catch (err) {
       setStatusMsg(`Error cargando CTL/ATL: ${err instanceof Error ? err.message : "desconocido"}`);
-    }
-  }
-
-  async function handleLoadMoreActivities() {
-    setLoadingMore(true);
-    try {
-      const next = await fetchActivities(PAGE_SIZE, activities.length);
-      setActivities((prev) => [...prev, ...next]);
-      setHasMoreActivities(next.length === PAGE_SIZE);
-    } finally {
-      setLoadingMore(false);
     }
   }
 
@@ -118,8 +117,10 @@ export default function App() {
     setTab(next);
   }
 
+  const isActivitiesTableView = tab === "activities" && !selectedActivityId;
+
   return (
-    <div className="app-shell">
+    <div className={isActivitiesTableView ? "app-shell app-shell-full" : "app-shell"}>
       <header className="topbar">
         <div className="brand-group">
           <div>
@@ -138,6 +139,12 @@ export default function App() {
               onClick={() => navigateTab("activities")}
             >
               Actividades
+            </button>
+            <button
+              className={tab === "goals" && !selectedActivityId ? "nav-tab active" : "nav-tab"}
+              onClick={() => navigateTab("goals")}
+            >
+              Objetivos
             </button>
             <button
               className={tab === "progress" && !selectedActivityId ? "nav-tab active" : "nav-tab"}
@@ -160,38 +167,46 @@ export default function App() {
 
       {statusMsg && <div className="banner">{statusMsg}</div>}
 
-      <main>
+      <main className={isActivitiesTableView ? "main-full" : undefined}>
         {selectedActivityId ? (
           <ActivityDetailView
             activityId={selectedActivityId}
             hrProfile={hrProfile}
+            raceGoals={raceGoals}
+            onRefreshGoals={async () => setRaceGoals(await fetchRaceGoals(90))}
+            onNavigateToGoals={() => navigateTab("goals")}
             onBack={() => setSelectedActivityId(null)}
           />
         ) : tab === "today" ? (
           <TodayView
-            activities={activities}
+            activities={recentActivities}
             load={load}
+            dailyHealth={dailyHealth}
             raceGoals={raceGoals}
+            personalRecords={personalRecords}
             hrProfile={hrProfile}
             onOpenActivity={openActivity}
             onNavigate={navigateTab}
           />
         ) : tab === "activities" ? (
           <ActivitiesView
-            activities={activities}
-            loadingMore={loadingMore}
-            hasMore={hasMoreActivities}
-            onLoadMore={handleLoadMoreActivities}
+            refreshKey={syncVersion}
             onSelectActivity={openActivity}
+          />
+        ) : tab === "goals" ? (
+          <GoalsView
+            raceGoals={raceGoals}
+            personalRecords={personalRecords}
+            onRefreshGoals={async () => setRaceGoals(await fetchRaceGoals(90))}
+            onRefreshPersonalRecords={async () => setPersonalRecords(await fetchPersonalRecords())}
+            onOpenActivity={openActivity}
           />
         ) : (
           <ProgressView
             load={load}
             loadDays={loadDays}
             onChangeLoadDays={handleChangeLoadDays}
-            raceGoals={raceGoals}
             gear={gear}
-            onRefreshGoals={async () => setRaceGoals(await fetchRaceGoals(90))}
             onRefreshGear={async () => setGear(await fetchGear())}
           />
         )}

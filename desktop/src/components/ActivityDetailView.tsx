@@ -3,16 +3,26 @@ import {
   ActivityDetailResponse,
   ActivityStreams,
   AthleteHeartRateProfile,
+  RaceGoalProgress,
+  computePaceForDistance,
   fetchActivityDetail,
   fetchActivityStreams,
+  formatDistanceKm,
   formatDuration,
-  formatPace
+  formatPace,
+  formatSignedGap,
+  formatSignedPaceDiff,
+  linkRaceGoalActivity,
+  unlinkRaceGoalActivity
 } from "../api";
 import { computeHrZones } from "../hrZones";
 
 interface ActivityDetailViewProps {
   activityId: string;
   hrProfile: AthleteHeartRateProfile | null;
+  raceGoals: RaceGoalProgress[];
+  onRefreshGoals: () => Promise<void>;
+  onNavigateToGoals: () => void;
   onBack: () => void;
 }
 
@@ -87,13 +97,23 @@ function workoutQualityTag(detail: ActivityDetailResponse, hrProfile: AthleteHea
   return parts.join(" · ");
 }
 
-export function ActivityDetailView({ activityId, hrProfile, onBack }: ActivityDetailViewProps) {
+export function ActivityDetailView({
+  activityId,
+  hrProfile,
+  raceGoals,
+  onRefreshGoals,
+  onNavigateToGoals,
+  onBack
+}: ActivityDetailViewProps) {
   const [detail, setDetail] = useState<ActivityDetailResponse | null>(null);
   const [streams, setStreams] = useState<ActivityStreams | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>("");
   const [mapColorBy, setMapColorBy] = useState<"pace" | "hr">("pace");
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [selectedGoalId, setSelectedGoalId] = useState<string>("");
+  const [linkingGoal, setLinkingGoal] = useState(false);
+  const [goalActionError, setGoalActionError] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -128,6 +148,51 @@ export function ActivityDetailView({ activityId, hrProfile, onBack }: ActivityDe
   );
 
   const hrZones = useMemo(() => computeHrZones(streams, hrProfile), [streams, hrProfile]);
+
+  const linkedGoals = useMemo(
+    () => raceGoals.filter((g) => g.goal.completedActivityId === activityId),
+    [raceGoals, activityId]
+  );
+
+  const availableGoals = useMemo(
+    () => raceGoals.filter((g) => !g.goal.completedActivityId),
+    [raceGoals]
+  );
+
+  useEffect(() => {
+    if (availableGoals.length === 0) {
+      setSelectedGoalId("");
+    } else if (!availableGoals.some((g) => g.goal.id === selectedGoalId)) {
+      setSelectedGoalId(availableGoals[0].goal.id);
+    }
+  }, [availableGoals, selectedGoalId]);
+
+  async function handleLinkGoal() {
+    if (!selectedGoalId) return;
+    setGoalActionError("");
+    setLinkingGoal(true);
+    try {
+      await linkRaceGoalActivity(selectedGoalId, activityId);
+      await onRefreshGoals();
+    } catch (err) {
+      setGoalActionError(err instanceof Error ? err.message : "No se pudo enlazar el objetivo.");
+    } finally {
+      setLinkingGoal(false);
+    }
+  }
+
+  async function handleUnlinkGoal(goalId: string) {
+    setGoalActionError("");
+    setLinkingGoal(true);
+    try {
+      await unlinkRaceGoalActivity(goalId);
+      await onRefreshGoals();
+    } catch (err) {
+      setGoalActionError(err instanceof Error ? err.message : "No se pudo desenlazar el objetivo.");
+    } finally {
+      setLinkingGoal(false);
+    }
+  }
 
   const hoveredPoint = hoverIdx != null && points[hoverIdx] ? points[hoverIdx] : null;
 
@@ -213,6 +278,130 @@ export function ActivityDetailView({ activityId, hrProfile, onBack }: ActivityDe
             </strong>
           </div>
         </div>
+      </section>
+
+      <section className="card">
+        <div className="card-header wrap">
+          <div>
+            <h2>Objetivo de carrera</h2>
+            <p className="muted">
+              {linkedGoals.length > 0
+                ? "Esta actividad está enlazada a un objetivo de carrera."
+                : "Enlaza esta actividad a uno de tus objetivos para comparar tiempo y ritmos."}
+            </p>
+          </div>
+          <button className="btn-ghost" onClick={onNavigateToGoals}>
+            Ir a Objetivos →
+          </button>
+        </div>
+
+        {goalActionError && <p className="text-warn" style={{ marginBottom: 10 }}>{goalActionError}</p>}
+
+        {linkedGoals.length > 0 ? (
+          <div className="stack">
+            {linkedGoals.map((item) => {
+              // Always compare pace against the official goal distance, not GPS distance.
+              const actualPaceForGoal = computePaceForDistance(activity.movingSeconds, item.goal.distanceMeters);
+              const timeGap = item.linkedTimeGapSeconds ?? (activity.movingSeconds - item.goal.targetTimeSeconds);
+              const paceGap =
+                item.linkedPaceGapSecPerKm ??
+                (actualPaceForGoal != null && item.targetPaceSecPerKm > 0
+                  ? Math.round((actualPaceForGoal - item.targetPaceSecPerKm) * 10) / 10
+                  : null);
+              const timeOnTrack = timeGap <= 0;
+              const paceOnTrack = paceGap != null && paceGap <= 0;
+
+              return (
+                <div key={item.goal.id} className="goal-link-panel">
+                  <div className="goal-card-head">
+                    <div>
+                      <div className="row-gap">
+                        <h3>{item.goal.name}</h3>
+                        {item.goal.isPrimary && <span className="pill good">Principal</span>}
+                        <span className="pill neutral">Enlazado</span>
+                      </div>
+                      <p className="muted">
+                        {formatDistanceKm(item.goal.distanceMeters)} ·{" "}
+                        {new Date(item.goal.raceDate + "T00:00:00").toLocaleDateString()}
+                      </p>
+                    </div>
+                    <button
+                      className="btn-secondary"
+                      onClick={() => handleUnlinkGoal(item.goal.id)}
+                      disabled={linkingGoal}
+                    >
+                      {linkingGoal ? "Desenlazando..." : "Desenlazar"}
+                    </button>
+                  </div>
+
+                  <div className="goal-compare-grid">
+                    <div className="compare-tile">
+                      <span className="kpi-label">Tiempo objetivo</span>
+                      <strong className="compare-value">{formatDuration(item.goal.targetTimeSeconds)}</strong>
+                      <span className="kpi-sub">{formatPace(item.targetPaceSecPerKm)}</span>
+                    </div>
+                    <div className="compare-tile">
+                      <span className="kpi-label">Tiempo real</span>
+                      <strong className="compare-value">{formatDuration(activity.movingSeconds)}</strong>
+                      <span className="kpi-sub">
+                        {formatPace(actualPaceForGoal)} (sobre {formatDistanceKm(item.goal.distanceMeters)})
+                      </span>
+                    </div>
+                    <div className="compare-tile">
+                      <span className="kpi-label">Diferencia tiempo</span>
+                      <strong className={`compare-value ${timeOnTrack ? "text-good" : "text-warn"}`}>
+                        {formatSignedGap(timeGap)}
+                      </strong>
+                      <span className="kpi-sub">
+                        {timeOnTrack ? "Objetivo conseguido" : "Por encima del objetivo"}
+                      </span>
+                    </div>
+                    <div className="compare-tile">
+                      <span className="kpi-label">Diferencia ritmo</span>
+                      <strong className={`compare-value ${paceOnTrack ? "text-good" : "text-warn"}`}>
+                        {formatSignedPaceDiff(paceGap)}
+                      </strong>
+                      <span className="kpi-sub">
+                        {formatPace(item.targetPaceSecPerKm)} vs {formatPace(actualPaceForGoal)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : availableGoals.length > 0 ? (
+          <div className="goal-link-bar">
+            <select
+              className="input goal-select"
+              aria-label="Seleccionar objetivo para enlazar"
+              value={selectedGoalId}
+              onChange={(e) => setSelectedGoalId(e.target.value)}
+              disabled={linkingGoal}
+            >
+              {availableGoals.map((item) => (
+                <option key={item.goal.id} value={item.goal.id}>
+                  {item.goal.name} · {formatDistanceKm(item.goal.distanceMeters)} ·{" "}
+                  {new Date(item.goal.raceDate + "T00:00:00").toLocaleDateString()} ({formatDuration(item.goal.targetTimeSeconds)})
+                </option>
+              ))}
+            </select>
+            <button
+              className="btn-primary"
+              onClick={handleLinkGoal}
+              disabled={!selectedGoalId || linkingGoal}
+            >
+              {linkingGoal ? "Enlazando..." : "Enlazar objetivo"}
+            </button>
+          </div>
+        ) : (
+          <div className="row-gap">
+            <span className="muted">No hay objetivos disponibles para enlazar.</span>
+            <button className="btn-secondary" onClick={onNavigateToGoals}>
+              Crear objetivo
+            </button>
+          </div>
+        )}
       </section>
 
       {gpsPoints.length > 1 && (

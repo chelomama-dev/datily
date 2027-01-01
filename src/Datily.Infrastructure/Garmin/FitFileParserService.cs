@@ -62,6 +62,7 @@ public sealed class FitFileParserService(RunningAnalyticsService analytics) : IF
         var gap = analytics.ComputeGradeAdjustedPace(streams);
         var trimp = analytics.ComputeTrimp(movingSeconds / 60.0, avgHr, streams.HeartRate, hrProfile);
         var decoupling = analytics.ComputeAerobicDecoupling(streams);
+        var primaryHrZone = analytics.ComputePrimaryHrZone(streams, hrProfile);
         var bestEfforts = analytics.ComputeBestEfforts(streams, startedAt);
 
         var parsedLaps = laps.Select((lap, idx) =>
@@ -101,6 +102,9 @@ public sealed class FitFileParserService(RunningAnalyticsService analytics) : IF
             Calories: calories,
             Trimp: trimp,
             AerobicDecouplingPct: decoupling,
+            PrimaryHrZone: primaryHrZone?.Zone,
+            PrimaryHrZoneSeconds: primaryHrZone?.Seconds,
+            PrimaryHrZonePct: primaryHrZone?.Pct,
             StartLat: streams.Lat.FirstOrDefault(v => v.HasValue),
             StartLon: streams.Lon.FirstOrDefault(v => v.HasValue),
             Streams: streams,

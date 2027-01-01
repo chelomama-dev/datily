@@ -42,7 +42,7 @@ public interface IDatilyRepository
     Task RecordSyncSuccessAsync(CancellationToken ct = default);
     Task RecordSyncErrorAsync(string error, CancellationToken ct = default);
 
-    Task<IReadOnlyList<ActivitySummary>> GetActivitiesAsync(int limit, int offset, CancellationToken ct = default);
+    Task<PagedActivitiesResult> GetActivitiesAsync(ActivityFilterQuery query, CancellationToken ct = default);
     Task<(ActivitySummary Activity, IReadOnlyList<ActivityLap> Laps, IReadOnlyList<ActivityBestEffort> BestEfforts)?> GetActivityDetailAsync(Guid id, CancellationToken ct = default);
     Task<object?> GetActivityStreamsRawAsync(Guid id, CancellationToken ct = default);
     Task<IReadOnlyList<ActivityBestEffort>> GetRecentBestEffortsAsync(int days, CancellationToken ct = default);
@@ -50,9 +50,18 @@ public interface IDatilyRepository
     Task<IReadOnlyList<object>> GetDailyHealthAsync(int days, CancellationToken ct = default);
     Task<IReadOnlyList<object>> GetGearAsync(CancellationToken ct = default);
     Task<Guid> CreateGearAsync(CreateGearCommand command, CancellationToken ct = default);
+    Task<bool> UpdateGearAsync(Guid id, UpdateGearCommand command, CancellationToken ct = default);
+    Task<bool> DeleteGearAsync(Guid id, CancellationToken ct = default);
 
     Task<IReadOnlyList<RaceGoalSummary>> GetRaceGoalsAsync(CancellationToken ct = default);
+    Task<IReadOnlyDictionary<Guid, LinkedActivitySummary>> GetLinkedActivitiesByIdsAsync(IReadOnlyCollection<Guid> activityIds, CancellationToken ct = default);
     Task<Guid> CreateRaceGoalAsync(CreateRaceGoalCommand command, CancellationToken ct = default);
     Task<bool> UpdateRaceGoalAsync(Guid id, UpdateRaceGoalCommand command, CancellationToken ct = default);
-    Task<bool> DeleteRaceGoalAsync(Guid id, CancellationToken ct = default);
+    Task<LinkRaceGoalResult> LinkRaceGoalActivityAsync(Guid goalId, Guid activityId, CancellationToken ct = default);
+    Task<bool> UnlinkRaceGoalActivityAsync(Guid goalId, CancellationToken ct = default);
+    Task<DeleteRaceGoalResult> DeleteRaceGoalAsync(Guid id, CancellationToken ct = default);
+
+    Task<IReadOnlyList<PersonalRecordSummary>> GetPersonalRecordsAsync(CancellationToken ct = default);
+    Task<UpsertPersonalRecordResult> UpsertPersonalRecordAsync(string distanceKey, UpsertPersonalRecordCommand command, CancellationToken ct = default);
+    Task<bool> DeletePersonalRecordAsync(string distanceKey, CancellationToken ct = default);
 }

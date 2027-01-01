@@ -21,6 +21,9 @@ public sealed record ActivitySummary(
     int? Calories,
     double? Trimp,
     double? AerobicDecouplingPct,
+    short? PrimaryHrZone,
+    int? PrimaryHrZoneSeconds,
+    double? PrimaryHrZonePct,
     short? PerceivedEffort,
     string? Notes,
     Guid? GearId,
@@ -31,8 +34,39 @@ public sealed record ActivitySummary(
     private ActivitySummary() : this(
         default, string.Empty, string.Empty, string.Empty, null, default,
         0, 0, 0, null, null, null, null, null, null, null, null, null,
-        null, null, null, null, null, null, null) { }
+        null, null, null, null, null, null, null, null, null, null) { }
 }
+
+public sealed record PrimaryHrZoneSummary(
+    short Zone,
+    int Seconds,
+    double Pct
+);
+
+public sealed record ActivityFilterQuery(
+    int Limit = 30,
+    string? Cursor = null,
+    string? Search = null,
+    string? SportType = null,
+    short? PrimaryHrZone = null,
+    DateOnly? FromDate = null,
+    DateOnly? ToDate = null,
+    double? MinDistanceMeters = null,
+    double? MaxDistanceMeters = null,
+    int? MinAvgHr = null,
+    int? MaxAvgHr = null,
+    double? MinPaceSecPerKm = null,
+    double? MaxPaceSecPerKm = null,
+    double? MinElevationGainMeters = null,
+    double? MaxElevationGainMeters = null
+);
+
+public sealed record PagedActivitiesResult(
+    IReadOnlyList<ActivitySummary> Items,
+    string? NextCursor,
+    bool HasMore,
+    int TotalCount
+);
 
 public sealed record ActivityLap(
     int LapIndex,
@@ -89,6 +123,9 @@ public sealed record ParsedFitActivity(
     int? Calories,
     double? Trimp,
     double? AerobicDecouplingPct,
+    short? PrimaryHrZone,
+    int? PrimaryHrZoneSeconds,
+    double? PrimaryHrZonePct,
     double? StartLat,
     double? StartLon,
     ActivityStreamData Streams,
@@ -130,6 +167,18 @@ public sealed record CreateGearCommand(
     decimal MaxDistanceKm = 700,
     decimal InitialDistanceKm = 0,
     bool IsDefault = false,
+    DateOnly? PurchasedAt = null,
+    string? Notes = null
+);
+
+public sealed record UpdateGearCommand(
+    string Name,
+    string? Brand,
+    string? Model,
+    decimal MaxDistanceKm = 700,
+    decimal InitialDistanceKm = 0,
+    bool IsDefault = false,
+    bool Retired = false,
     DateOnly? PurchasedAt = null,
     string? Notes = null
 );
@@ -184,14 +233,73 @@ public sealed record RaceGoalSummary(
         default, string.Empty, default, 0, 0, false, "active", null, null, default, default) { }
 }
 
+public sealed record LinkedActivitySummary(
+    Guid Id,
+    string Name,
+    DateTimeOffset StartedAt,
+    double DistanceMeters,
+    int ElapsedSeconds,
+    int MovingSeconds,
+    double? AvgPaceSecPerKm,
+    int? AvgHr
+)
+{
+    private LinkedActivitySummary() : this(default, string.Empty, default, 0, 0, 0, null, null) { }
+}
+
 public sealed record RaceGoalProgress(
     RaceGoalSummary Goal,
     int DaysRemaining,
     double TargetPaceSecPerKm,
     RacePrediction? CurrentEstimate,
     double? GapSeconds,
-    double? GapSecPerKm
+    double? GapSecPerKm,
+    LinkedActivitySummary? LinkedActivity = null,
+    double? LinkedTimeGapSeconds = null,
+    double? LinkedPaceGapSecPerKm = null
 );
+
+public sealed record LinkRaceGoalActivityCommand(Guid ActivityId);
+
+public enum DeleteRaceGoalResult
+{
+    Deleted,
+    NotFound,
+    LinkedToActivity
+}
+
+public enum LinkRaceGoalResult
+{
+    Linked,
+    GoalNotFound,
+    ActivityNotFound
+}
+
+public sealed record PersonalRecordSummary(
+    string DistanceKey,
+    double DistanceMeters,
+    int TimeSeconds,
+    DateOnly? RecordedDate,
+    Guid? ActivityId,
+    string? Notes,
+    DateTimeOffset UpdatedAt,
+    LinkedActivitySummary? LinkedActivity = null
+);
+
+public sealed record UpsertPersonalRecordCommand(
+    int? TimeSeconds = null,
+    DateOnly? RecordedDate = null,
+    Guid? ActivityId = null,
+    string? Notes = null
+);
+
+public enum UpsertPersonalRecordResult
+{
+    Saved,
+    InvalidDistance,
+    InvalidTime,
+    ActivityNotFound
+}
 
 public sealed record CreateRaceGoalCommand(
     string Name,
