@@ -41,6 +41,16 @@ dist/
 desktop/src-tauri/target/
 desktop/src-tauri/gen/
 
+# Android / Gradle (mobile/)
+mobile/.gradle/
+mobile/local.properties
+mobile/app/build/
+mobile/build/
+*.apk
+*.aab
+*.jks
+*.keystore
+
 # IDEs & Editors
 .idea/
 .vscode/*

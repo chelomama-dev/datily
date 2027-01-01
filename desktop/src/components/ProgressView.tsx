@@ -195,7 +195,7 @@ export function ProgressView({
                   <div className="zone-bar-bg">
                     <div
                       className="zone-bar-fill"
-                      style={{ width: `${pct}%`, background: worn ? "#f87171" : "#38bdf8" }}
+                      style={{ width: `${pct}%`, background: worn ? "#fb7185" : "#e5b887" }}
                     />
                   </div>
                 </div>
@@ -345,7 +345,7 @@ function TrainingLoadChart({ points }: { points: TrainingLoadPoint[] }) {
     <div>
       <div className="load-legend">
         <span><strong>{hovered.date.slice(0, 10)}</strong></span>
-        <span style={{ color: "#38bdf8" }}>● Fitness (CTL): <strong>{hovered.ctl.toFixed(1)}</strong></span>
+        <span style={{ color: "#e5b887" }}>● Fitness (CTL): <strong>{hovered.ctl.toFixed(1)}</strong></span>
         <span style={{ color: "#fb923c" }}>● Fatiga (ATL): <strong>{hovered.atl.toFixed(1)}</strong></span>
         <span style={{ color: "#34d399" }}>● Forma (TSB): <strong>{hovered.tsb.toFixed(1)}</strong></span>
         <span className="muted">TRIMP día: {hovered.daily_trimp.toFixed(0)}</span>
@@ -362,12 +362,12 @@ function TrainingLoadChart({ points }: { points: TrainingLoadPoint[] }) {
         }}
         onMouseLeave={() => setHoverIdx(null)}
       >
-        <line x1={padL} y1={zeroY} x2={width - padR} y2={zeroY} stroke="#334155" strokeDasharray="4 4" />
-        <text x={4} y={zeroY + 4} fill="#64748b" fontSize={10}>0</text>
-        <text x={4} y={padT + 8} fill="#64748b" fontSize={10}>{maxVal}</text>
-        <text x={4} y={height - padB} fill="#64748b" fontSize={10}>{minVal}</text>
+        <line x1={padL} y1={zeroY} x2={width - padR} y2={zeroY} stroke="#3d212d" strokeDasharray="4 4" />
+        <text x={4} y={zeroY + 4} fill="#b495a0" fontSize={10}>0</text>
+        <text x={4} y={padT + 8} fill="#b495a0" fontSize={10}>{maxVal}</text>
+        <text x={4} y={height - padB} fill="#b495a0" fontSize={10}>{minVal}</text>
 
-        <path d={pathFor((p) => p.ctl)} fill="none" stroke="#38bdf8" strokeWidth={2.5} />
+        <path d={pathFor((p) => p.ctl)} fill="none" stroke="#e5b887" strokeWidth={2.5} />
         <path d={pathFor((p) => p.atl)} fill="none" stroke="#fb923c" strokeWidth={2} />
         <path d={pathFor((p) => p.tsb)} fill="none" stroke="#34d399" strokeWidth={2} />
 

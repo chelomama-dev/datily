@@ -123,9 +123,12 @@ export default function App() {
     <div className={isActivitiesTableView ? "app-shell app-shell-full" : "app-shell"}>
       <header className="topbar">
         <div className="brand-group">
-          <div>
-            <h1>Datily</h1>
-            <p className="subtitle">Personal Running Analytics</p>
+          <div className="brand-title-wrap">
+            <img src="/datily-logo.png" alt="Datily" className="brand-logo" />
+            <div>
+              <h1>Datily</h1>
+              <p className="subtitle">Personal Running Analytics</p>
+            </div>
           </div>
           <nav className="nav-tabs" aria-label="Principal">
             <button
