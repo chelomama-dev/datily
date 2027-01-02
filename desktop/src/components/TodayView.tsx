@@ -449,7 +449,7 @@ export function TodayView({
           <div className="card-header">
             <div>
               <h2>Mejores tiempos</h2>
-              <p className="muted">Tus marcas en 5K, 10K, 21K y 42K.</p>
+              <p className="muted">Tus marcas en 5 km, 10 km, 21 km y 42 km.</p>
             </div>
             <button className="btn-ghost" onClick={() => onNavigate("goals")}>
               Gestionar →
@@ -476,7 +476,6 @@ export function TodayView({
                     </div>
                     <strong className="pr-mini-time">{formatDuration(pr.timeSeconds)}</strong>
                     <span className="kpi-sub">{formatPace(pace)}</span>
-                    <span className="kpi-sub pr-mini-act">{linked.name}</span>
                   </button>
                 );
               }
@@ -485,7 +484,6 @@ export function TodayView({
                 <div key={dist.key} className="pr-mini-tile">
                   <div className="pr-mini-head">
                     <span className="kpi-label">{dist.label}</span>
-                    {pr && <span className="mini-tag">Manual</span>}
                   </div>
                   <strong className="pr-mini-time">{pr ? formatDuration(pr.timeSeconds) : "—"}</strong>
                   <span className="kpi-sub">

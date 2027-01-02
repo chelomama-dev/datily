@@ -176,7 +176,9 @@ export default function App() {
             activityId={selectedActivityId}
             hrProfile={hrProfile}
             raceGoals={raceGoals}
+            personalRecords={personalRecords}
             onRefreshGoals={async () => setRaceGoals(await fetchRaceGoals(90))}
+            onRefreshPersonalRecords={async () => setPersonalRecords(await fetchPersonalRecords())}
             onNavigateToGoals={() => navigateTab("goals")}
             onBack={() => setSelectedActivityId(null)}
           />
@@ -203,6 +205,7 @@ export default function App() {
             onRefreshGoals={async () => setRaceGoals(await fetchRaceGoals(90))}
             onRefreshPersonalRecords={async () => setPersonalRecords(await fetchPersonalRecords())}
             onOpenActivity={openActivity}
+            onNavigateToActivities={() => navigateTab("activities")}
           />
         ) : (
           <ProgressView

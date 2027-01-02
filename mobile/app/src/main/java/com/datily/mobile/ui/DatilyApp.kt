@@ -192,8 +192,15 @@ fun DatilyApp(viewModel: DatilyViewModel = viewModel()) {
                         apiClient = viewModel.apiClient,
                         hrProfile = state.hrProfile,
                         raceGoals = state.raceGoals,
+                        personalRecords = state.personalRecords,
                         onLinkGoal = { gId, aId -> viewModel.linkRaceGoal(gId, aId) },
                         onUnlinkGoal = { gId -> viewModel.unlinkRaceGoal(gId) },
+                        onUpsertPr = { k, p -> viewModel.upsertPersonalRecord(k, p) },
+                        onDeletePr = { viewModel.deletePersonalRecord(it) },
+                        onNavigateToGoals = {
+                            selectedActivityId = null
+                            currentTab = MainTab.GOALS
+                        },
                         onBack = { selectedActivityId = null }
                     )
                 } else {
@@ -215,7 +222,6 @@ fun DatilyApp(viewModel: DatilyViewModel = viewModel()) {
                             onSelectActivity = { id -> selectedActivityId = id }
                         )
                         MainTab.GOALS -> GoalsScreen(
-                            apiClient = viewModel.apiClient,
                             raceGoals = state.raceGoals,
                             personalRecords = state.personalRecords,
                             onCreateGoal = { viewModel.createRaceGoal(it) },
@@ -226,6 +232,10 @@ fun DatilyApp(viewModel: DatilyViewModel = viewModel()) {
                             onDeletePr = { viewModel.deletePersonalRecord(it) },
                             onOpenActivity = { id ->
                                 selectedActivityId = id
+                                currentTab = MainTab.ACTIVITIES
+                            },
+                            onNavigateToActivities = {
+                                selectedActivityId = null
                                 currentTab = MainTab.ACTIVITIES
                             }
                         )

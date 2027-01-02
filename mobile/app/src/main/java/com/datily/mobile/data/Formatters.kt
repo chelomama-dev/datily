@@ -31,7 +31,6 @@ data class HrZoneTime(
 data class PrDistanceMeta(
     val key: String,
     val label: String,
-    val subtitle: String,
     val meters: Double
 )
 
@@ -47,10 +46,10 @@ object DatilyFormatters {
     )
 
     val PR_DISTANCES = listOf(
-        PrDistanceMeta("5k", "5K", "5 km", 5000.0),
-        PrDistanceMeta("10k", "10K", "10 km", 10000.0),
-        PrDistanceMeta("21k", "21K", "Media Maratón", 21097.5),
-        PrDistanceMeta("42k", "42K", "Maratón", 42195.0)
+        PrDistanceMeta("5k", "5 km", 5000.0),
+        PrDistanceMeta("10k", "10 km", 10000.0),
+        PrDistanceMeta("21k", "21 km", 21097.5),
+        PrDistanceMeta("42k", "42 km", 42195.0)
     )
 
     fun getHrZoneMeta(zone: Int?): HrZoneMeta? {

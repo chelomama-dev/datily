@@ -1,7 +1,6 @@
 package com.datily.mobile.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,14 +17,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,13 +31,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.datily.mobile.data.ActivitiesQuery
-import com.datily.mobile.data.ActivitySummary
 import com.datily.mobile.data.CreateRaceGoalPayload
-import com.datily.mobile.data.DatilyApiClient
 import com.datily.mobile.data.DatilyFormatters
 import com.datily.mobile.data.PersonalRecordSummary
 import com.datily.mobile.data.PrDistanceMeta
@@ -53,7 +46,6 @@ import com.datily.mobile.ui.components.MetricCell
 import com.datily.mobile.ui.components.MiniTag
 import com.datily.mobile.ui.components.SectionHeader
 import com.datily.mobile.ui.theme.DatilyColors
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
@@ -61,7 +53,6 @@ import kotlin.math.roundToInt
 
 @Composable
 fun GoalsScreen(
-    apiClient: DatilyApiClient,
     raceGoals: List<RaceGoalProgress>,
     personalRecords: List<PersonalRecordSummary>,
     onCreateGoal: suspend (CreateRaceGoalPayload) -> Unit,
@@ -70,7 +61,8 @@ fun GoalsScreen(
     onUnlinkGoal: suspend (String) -> Unit,
     onUpsertPr: suspend (String, UpsertPersonalRecordPayload) -> Unit,
     onDeletePr: suspend (String) -> Unit,
-    onOpenActivity: (String) -> Unit
+    onOpenActivity: (String) -> Unit,
+    onNavigateToActivities: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val prByKey = personalRecords.associateBy { it.distanceKey }
@@ -91,25 +83,13 @@ fun GoalsScreen(
 
     // PR dialog state
     var editingPrDist by remember { mutableStateOf<PrDistanceMeta?>(null) }
-    var prMode by remember { mutableStateOf("manual") }
     var prTimeText by remember { mutableStateOf("") }
     var prDateText by remember { mutableStateOf("") }
     var prNotesText by remember { mutableStateOf("") }
-    var prActivitySearch by remember { mutableStateOf("") }
-    var prActivityOptions by remember { mutableStateOf<List<ActivitySummary>>(emptyList()) }
-    var prSelectedActivityId by remember { mutableStateOf("") }
     var prError by remember { mutableStateOf<String?>(null) }
     var savingPr by remember { mutableStateOf(false) }
     var prToDelete by remember { mutableStateOf<PrDistanceMeta?>(null) }
     var deletingPr by remember { mutableStateOf(false) }
-
-    LaunchedEffect(editingPrDist, prMode, prActivitySearch) {
-        if (editingPrDist == null || prMode != "activity") return@LaunchedEffect
-        delay(200)
-        runCatching {
-            apiClient.fetchActivities(ActivitiesQuery(limit = 20, search = prActivitySearch.trim().ifEmpty { null }))
-        }.onSuccess { prActivityOptions = it.items }
-    }
 
     fun openNewGoal() {
         editingGoal = null
@@ -138,12 +118,9 @@ fun GoalsScreen(
     fun openPrDialog(dist: PrDistanceMeta) {
         val existing = prByKey[dist.key]
         editingPrDist = dist
-        prMode = if (existing?.activityId != null) "activity" else "manual"
         prTimeText = existing?.let { DatilyFormatters.formatDuration(it.timeSeconds) } ?: ""
         prDateText = existing?.recordedDate.orEmpty()
         prNotesText = existing?.notes.orEmpty()
-        prSelectedActivityId = existing?.activityId.orEmpty()
-        prActivitySearch = ""
         prError = null
     }
 
@@ -192,61 +169,78 @@ fun GoalsScreen(
         item {
             DatilyCard {
                 SectionHeader(
-                    title = "Marcas personales (PRs)",
-                    subtitle = "Registra tus mejores tiempos manualmente o vinculando una actividad."
+                    title = "Mejores tiempos",
+                    subtitle = "Tus marcas en 5 km, 10 km, 21 km y 42 km. Para enlazar una carrera, ábrela en Actividades.",
+                    action = {
+                        OutlinedButton(onClick = onNavigateToActivities) {
+                            Text("Enlazar →", fontSize = 12.sp)
+                        }
+                    }
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     DatilyFormatters.PR_DISTANCES.forEach { dist ->
                         val pr = prByKey[dist.key]
                         val pace = pr?.let { DatilyFormatters.computePaceForDistance(it.timeSeconds, dist.meters) }
+                        val linked = pr?.linkedActivity
                         Surface(
                             color = DatilyColors.SurfaceElevated,
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, DatilyColors.Border)
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(dist.label, color = DatilyColors.AccentBlue, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                        Text(dist.subtitle, color = DatilyColors.TextMuted, fontSize = 12.sp)
-                                    }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Text(
-                                        text = pr?.let { "${DatilyFormatters.formatDuration(it.timeSeconds)} · ${DatilyFormatters.formatPace(pace)}" }
-                                            ?: "Sin marca registrada",
-                                        color = DatilyColors.TextPrimary,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.SemiBold
+                                        dist.label,
+                                        color = DatilyColors.AccentBlue,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp
                                     )
-                                    val linked = pr?.linkedActivity
-                                    if (linked != null) {
-                                        Text(
-                                            text = "Ver actividad: ${linked.name} →",
-                                            color = DatilyColors.AccentBlue,
-                                            fontSize = 12.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.clickable { onOpenActivity(linked.id) }
-                                        )
-                                    } else if (pr?.recordedDate != null) {
-                                        Text(DatilyFormatters.formatFullDate(pr.recordedDate), color = DatilyColors.TextMuted, fontSize = 11.sp)
-                                    }
-                                }
-                                Row {
-                                    TextButton(onClick = { openPrDialog(dist) }) {
-                                        Text(if (pr != null) "Editar" else "Añadir", fontSize = 12.sp)
-                                    }
-                                    if (pr != null) {
-                                        TextButton(onClick = { prToDelete = dist }) {
-                                            Text("Borrar", color = DatilyColors.AccentRed, fontSize = 12.sp)
+                                    Row {
+                                        TextButton(onClick = { openPrDialog(dist) }) {
+                                            Text(if (pr != null) "Editar" else "Añadir", fontSize = 12.sp)
+                                        }
+                                        if (pr != null) {
+                                            TextButton(onClick = { prToDelete = dist }) {
+                                                Text("Eliminar", color = DatilyColors.AccentRed, fontSize = 12.sp)
+                                            }
                                         }
                                     }
+                                }
+                                if (pr != null) {
+                                    Text(
+                                        text = DatilyFormatters.formatDuration(pr.timeSeconds),
+                                        color = DatilyColors.TextPrimary,
+                                        fontSize = 20.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            append(DatilyFormatters.formatPace(pace))
+                                            pr.recordedDate?.let {
+                                                append(" · ")
+                                                append(DatilyFormatters.formatFullDate(it))
+                                            }
+                                        },
+                                        color = DatilyColors.TextMuted,
+                                        fontSize = 12.sp
+                                    )
+                                    if (!pr.notes.isNullOrBlank()) {
+                                        Text(pr.notes, color = DatilyColors.TextMuted, fontSize = 12.sp)
+                                    }
+                                    if (linked != null) {
+                                        OutlinedButton(onClick = { onOpenActivity(linked.id) }) {
+                                            Text("Ver carrera →", color = DatilyColors.AccentBlue, fontSize = 12.sp)
+                                        }
+                                    }
+                                } else {
+                                    Text("Sin marca registrada", color = DatilyColors.TextMuted, fontSize = 13.sp)
                                 }
                             }
                         }
@@ -405,76 +399,41 @@ fun GoalsScreen(
         AlertDialog(
             onDismissRequest = { if (!savingPr) editingPrDist = null },
             containerColor = DatilyColors.Surface,
-            title = { Text("Marca personal ${dist.label}", color = DatilyColors.TextPrimary, fontWeight = FontWeight.SemiBold) },
+            title = { Text("Mejor tiempo en ${dist.label}", color = DatilyColors.TextPrimary, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = prMode == "manual",
-                            onClick = { prMode = "manual" },
-                            label = { Text("Manual") }
-                        )
-                        FilterChip(
-                            selected = prMode == "activity",
-                            onClick = { prMode = "activity" },
-                            label = { Text("Desde actividad") }
-                        )
-                    }
-
-                    if (prMode == "manual") {
-                        OutlinedTextField(
-                            value = prTimeText,
-                            onValueChange = { prTimeText = it },
-                            label = { Text("Tiempo (mm:ss o hh:mm:ss)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = prDateText,
-                            onValueChange = { prDateText = it },
-                            label = { Text("Fecha (YYYY-MM-DD, opcional)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    } else {
-                        OutlinedTextField(
-                            value = prActivitySearch,
-                            onValueChange = { prActivitySearch = it },
-                            label = { Text("Buscar actividad...") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            prActivityOptions.take(6).forEach { act ->
-                                val selected = prSelectedActivityId == act.id
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth().clickable { prSelectedActivityId = act.id },
-                                    color = if (selected) DatilyColors.AccentBlue.copy(alpha = 0.2f) else DatilyColors.SurfaceElevated,
-                                    shape = RoundedCornerShape(8.dp),
-                                    border = BorderStroke(1.dp, if (selected) DatilyColors.AccentBlue else DatilyColors.Border)
-                                ) {
-                                    Column(modifier = Modifier.padding(8.dp)) {
-                                        Text(act.name, color = DatilyColors.TextPrimary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(
-                                            "${DatilyFormatters.formatDistanceKm(act.distanceMeters)} · ${DatilyFormatters.formatDuration(act.movingSeconds)} · ${DatilyFormatters.formatShortDate(act.startedAt)}",
-                                            color = DatilyColors.TextMuted,
-                                            fontSize = 11.sp
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
+                    OutlinedTextField(
+                        value = prTimeText,
+                        onValueChange = { prTimeText = it },
+                        label = { Text("Tiempo (mm:ss o hh:mm:ss)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = prDateText,
+                        onValueChange = { prDateText = it },
+                        label = { Text("Fecha (YYYY-MM-DD, opcional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     OutlinedTextField(
                         value = prNotesText,
                         onValueChange = { prNotesText = it },
                         label = { Text("Notas (opcional)") },
                         modifier = Modifier.fillMaxWidth()
                     )
+                    TextButton(
+                        enabled = !savingPr,
+                        onClick = {
+                            editingPrDist = null
+                            onNavigateToActivities()
+                        }
+                    ) {
+                        Text("Enlazar actividad desde Actividades →", color = DatilyColors.AccentBlue, fontSize = 12.sp)
+                    }
                     if (prError != null) {
                         Text(prError!!, color = DatilyColors.AccentRed, fontSize = 12.sp)
                     }
@@ -484,27 +443,17 @@ fun GoalsScreen(
                 Button(
                     enabled = !savingPr,
                     onClick = {
-                        val payload = if (prMode == "manual") {
-                            val secs = DatilyFormatters.parseTimeToSeconds(prTimeText)
-                            if (secs == null || secs <= 0) {
-                                prError = "Introduce un tiempo válido (mm:ss o hh:mm:ss)."
-                                return@Button
-                            }
-                            UpsertPersonalRecordPayload(
-                                timeSeconds = secs,
-                                recordedDate = prDateText.trim().ifEmpty { null },
-                                notes = prNotesText.trim().ifEmpty { null }
-                            )
-                        } else {
-                            if (prSelectedActivityId.isBlank()) {
-                                prError = "Selecciona una actividad."
-                                return@Button
-                            }
-                            UpsertPersonalRecordPayload(
-                                activityId = prSelectedActivityId,
-                                notes = prNotesText.trim().ifEmpty { null }
-                            )
+                        val secs = DatilyFormatters.parseTimeToSeconds(prTimeText)
+                        if (secs == null || secs <= 0) {
+                            prError = "Introduce un tiempo válido (mm:ss o hh:mm:ss)."
+                            return@Button
                         }
+                        val payload = UpsertPersonalRecordPayload(
+                            timeSeconds = secs,
+                            recordedDate = prDateText.trim().ifEmpty { null },
+                            activityId = null,
+                            notes = prNotesText.trim().ifEmpty { null }
+                        )
                         scope.launch {
                             savingPr = true
                             prError = null
@@ -569,7 +518,6 @@ private fun RaceGoalCard(
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(g.name, color = DatilyColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         if (g.isPrimary) MiniTag("Principal", DatilyColors.AccentBlue)
-                        if (item.linkedActivity != null) MiniTag("Completado", DatilyColors.AccentGreen)
                     }
                     Text(
                         "${DatilyFormatters.formatDistanceKm(g.distanceMeters)} · ${DatilyFormatters.formatFullDate(g.raceDate)} · ${
@@ -622,21 +570,28 @@ private fun RaceGoalCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 if (item.linkedActivity != null) {
-                    TextButton(onClick = { onOpenActivity(item.linkedActivity.id) }) {
-                        Text("Ver carrera", fontSize = 12.sp)
+                    OutlinedButton(onClick = { onOpenActivity(item.linkedActivity.id) }) {
+                        Text("Ver carrera →", color = DatilyColors.AccentBlue, fontSize = 12.sp)
                     }
-                    TextButton(onClick = onUnlink) {
-                        Text("Desvincular", color = DatilyColors.AccentOrange, fontSize = 12.sp)
+                } else {
+                    Spacer(Modifier.height(1.dp))
+                }
+                Row {
+                    if (item.linkedActivity != null) {
+                        TextButton(onClick = onUnlink) {
+                            Text("Desenlazar", color = DatilyColors.AccentOrange, fontSize = 12.sp)
+                        }
                     }
-                }
-                TextButton(onClick = onEdit) {
-                    Text("Editar", fontSize = 12.sp)
-                }
-                TextButton(onClick = onDelete) {
-                    Text("Eliminar", color = DatilyColors.AccentRed, fontSize = 12.sp)
+                    TextButton(onClick = onEdit) {
+                        Text("Editar", fontSize = 12.sp)
+                    }
+                    TextButton(onClick = onDelete) {
+                        Text("Eliminar", color = DatilyColors.AccentRed, fontSize = 12.sp)
+                    }
                 }
             }
         }

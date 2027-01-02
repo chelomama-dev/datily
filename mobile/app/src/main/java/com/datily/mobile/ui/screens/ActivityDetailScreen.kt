@@ -1,9 +1,12 @@
 package com.datily.mobile.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,10 +18,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -37,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.datily.mobile.data.ActivityDetailResponse
@@ -44,10 +47,14 @@ import com.datily.mobile.data.ActivityStreams
 import com.datily.mobile.data.AthleteHeartRateProfile
 import com.datily.mobile.data.DatilyApiClient
 import com.datily.mobile.data.DatilyFormatters
+import com.datily.mobile.data.PersonalRecordSummary
 import com.datily.mobile.data.RaceGoalProgress
+import com.datily.mobile.data.UpsertPersonalRecordPayload
+import com.datily.mobile.ui.components.ConfirmActionDialog
 import com.datily.mobile.ui.components.DatilyCard
 import com.datily.mobile.ui.components.GpsRouteCanvas
 import com.datily.mobile.ui.components.MetricCell
+import com.datily.mobile.ui.components.MiniTag
 import com.datily.mobile.ui.components.ProgressBar
 import com.datily.mobile.ui.components.SectionHeader
 import com.datily.mobile.ui.components.SimpleStreamChart
@@ -59,18 +66,24 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ActivityDetailScreen(
     activityId: String,
     apiClient: DatilyApiClient,
     hrProfile: AthleteHeartRateProfile?,
     raceGoals: List<RaceGoalProgress>,
+    personalRecords: List<PersonalRecordSummary>,
     onLinkGoal: suspend (goalId: String, activityId: String) -> Unit,
     onUnlinkGoal: suspend (goalId: String) -> Unit,
+    onUpsertPr: suspend (distanceKey: String, payload: UpsertPersonalRecordPayload) -> Unit,
+    onDeletePr: suspend (distanceKey: String) -> Unit,
+    onNavigateToGoals: () -> Unit,
     onBack: () -> Unit
 ) {
     var detail by remember { mutableStateOf<ActivityDetailResponse?>(null) }
@@ -79,9 +92,15 @@ fun ActivityDetailScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var mapColorByPace by remember { mutableStateOf(true) }
 
-    var linkingBusy by remember { mutableStateOf(false) }
+    var linkingGoal by remember { mutableStateOf(false) }
     var goalError by remember { mutableStateOf<String?>(null) }
-    var goalMenuExpanded by remember { mutableStateOf(false) }
+    var showLinkGoalDialog by remember { mutableStateOf(false) }
+    var showUnlinkGoalDialog by remember { mutableStateOf(false) }
+
+    var linkingPr by remember { mutableStateOf(false) }
+    var prError by remember { mutableStateOf<String?>(null) }
+    var showLinkPrDialog by remember { mutableStateOf(false) }
+    var showUnlinkPrDialog by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(activityId) {
@@ -112,6 +131,22 @@ fun ActivityDetailScreen(
     }
     var selectedGoalId by remember(availableGoals) {
         mutableStateOf(availableGoals.firstOrNull()?.goal?.id ?: "")
+    }
+    val prByKey = remember(personalRecords) { personalRecords.associateBy { it.distanceKey } }
+    val linkedPrs = remember(personalRecords, activityId) {
+        personalRecords.filter { it.activityId == activityId }
+    }
+    val availablePrDistances = remember(linkedPrs) {
+        DatilyFormatters.PR_DISTANCES.filter { d -> linkedPrs.none { it.distanceKey == d.key } }
+    }
+    var selectedPrKey by remember(availablePrDistances, detail?.activity?.distanceMeters) {
+        val distMeters = detail?.activity?.distanceMeters
+        val defaultKey = if (distMeters != null && distMeters > 0.0 && availablePrDistances.isNotEmpty()) {
+            availablePrDistances.minByOrNull { abs(it.meters - distMeters) }?.key ?: ""
+        } else {
+            availablePrDistances.firstOrNull()?.key ?: ""
+        }
+        mutableStateOf(defaultKey)
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -151,15 +186,70 @@ fun ActivityDetailScreen(
                     contentPadding = PaddingValues(14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Header + KPIs
+                    // Action buttons + Header + KPIs
                     item {
                         DatilyCard {
-                            Text(
-                                text = act.name,
-                                color = DatilyColors.TextPrimary,
-                                fontSize = 19.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    onClick = {
+                                        goalError = null
+                                        if (linkedGoals.isNotEmpty()) showUnlinkGoalDialog = true
+                                        else showLinkGoalDialog = true
+                                    }
+                                ) {
+                                    Text(
+                                        text = if (linkedGoals.isNotEmpty()) "Desenlazar objetivo" else "Enlazar objetivo",
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                OutlinedButton(
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    onClick = {
+                                        prError = null
+                                        if (linkedPrs.isNotEmpty()) showUnlinkPrDialog = true
+                                        else showLinkPrDialog = true
+                                    }
+                                ) {
+                                    Text(
+                                        text = if (linkedPrs.isNotEmpty()) "Desenlazar récord" else "Enlazar mejor tiempo",
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                itemVerticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = act.name,
+                                    color = DatilyColors.TextPrimary,
+                                    fontSize = 19.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                linkedPrs.forEach { pr ->
+                                    val label = DatilyFormatters.PR_DISTANCES.firstOrNull { it.key == pr.distanceKey }?.label ?: pr.distanceKey
+                                    StatusPill(
+                                        text = "Record $label",
+                                        tone = DatilyFormatters.StatusTone.GOOD
+                                    )
+                                }
+                                linkedGoals.forEach { g ->
+                                    MiniTag(text = g.goal.name, color = DatilyColors.AccentBlue)
+                                }
+                            }
+
                             Text(
                                 text = DatilyFormatters.formatActivityDateTime(act.startedAt),
                                 color = DatilyColors.TextMuted,
@@ -189,12 +279,6 @@ fun ActivityDetailScreen(
                             }
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 MetricCell("Cadencia", act.avgCadence?.let { "$it spm" } ?: "—", modifier = Modifier.weight(1f))
-                                MetricCell("TRIMP", act.trimp?.let { String.format(Locale.US, "%.0f", it) } ?: "—", modifier = Modifier.weight(1f))
-                                MetricCell(
-                                    "Deriva",
-                                    act.aerobicDecouplingPct?.let { String.format(Locale.US, "%.1f%%", it) } ?: "—",
-                                    modifier = Modifier.weight(1f)
-                                )
                             }
                         }
                     }
@@ -287,103 +371,6 @@ fun ActivityDetailScreen(
                         }
                     }
 
-                    // Race goal link card
-                    item {
-                        DatilyCard {
-                            SectionHeader(
-                                title = "Objetivo de carrera",
-                                subtitle = "Vincula esta actividad como resultado de una carrera objetivo."
-                            )
-                            if (goalError != null) {
-                                Text(goalError!!, color = DatilyColors.AccentRed, fontSize = 12.sp)
-                            }
-                            if (linkedGoals.isNotEmpty()) {
-                                linkedGoals.forEach { g ->
-                                    Surface(
-                                        color = DatilyColors.SurfaceElevated,
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, DatilyColors.Border)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth().padding(10.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(g.goal.name, color = DatilyColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                                Text(
-                                                    text = "Objetivo ${DatilyFormatters.formatDuration(g.goal.targetTimeSeconds)} · Brecha ${DatilyFormatters.formatSignedGap(g.linkedTimeGapSeconds)}",
-                                                    color = DatilyColors.TextMuted,
-                                                    fontSize = 12.sp
-                                                )
-                                            }
-                                            TextButton(
-                                                enabled = !linkingBusy,
-                                                onClick = {
-                                                    scope.launch {
-                                                        linkingBusy = true
-                                                        goalError = null
-                                                        runCatching { onUnlinkGoal(g.goal.id) }
-                                                            .onFailure { goalError = it.message }
-                                                        linkingBusy = false
-                                                    }
-                                                }
-                                            ) {
-                                                Text("Desvincular", color = DatilyColors.AccentRed, fontSize = 12.sp)
-                                            }
-                                        }
-                                    }
-                                }
-                            } else if (availableGoals.isNotEmpty()) {
-                                val selectedGoal = availableGoals.firstOrNull { it.goal.id == selectedGoalId } ?: availableGoals.first()
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(modifier = Modifier.weight(1f)) {
-                                        OutlinedButton(
-                                            onClick = { goalMenuExpanded = true },
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Text(selectedGoal.goal.name, maxLines = 1)
-                                        }
-                                        DropdownMenu(
-                                            expanded = goalMenuExpanded,
-                                            onDismissRequest = { goalMenuExpanded = false }
-                                        ) {
-                                            availableGoals.forEach { g ->
-                                                DropdownMenuItem(
-                                                    text = { Text("${g.goal.name} (${g.goal.raceDate})") },
-                                                    onClick = {
-                                                        selectedGoalId = g.goal.id
-                                                        goalMenuExpanded = false
-                                                    }
-                                                )
-                                            }
-                                        }
-                                    }
-                                    Button(
-                                        enabled = !linkingBusy,
-                                        onClick = {
-                                            scope.launch {
-                                                linkingBusy = true
-                                                goalError = null
-                                                runCatching { onLinkGoal(selectedGoal.goal.id, activityId) }
-                                                    .onFailure { goalError = it.message }
-                                                linkingBusy = false
-                                            }
-                                        }
-                                    ) {
-                                        Text(if (linkingBusy) "..." else "Vincular")
-                                    }
-                                }
-                            } else {
-                                Text("No hay objetivos sin completar disponibles.", color = DatilyColors.TextMuted, fontSize = 12.sp)
-                            }
-                        }
-                    }
-
                     // Laps
                     if (d.laps.isNotEmpty()) {
                         item {
@@ -443,6 +430,184 @@ fun ActivityDetailScreen(
             }
         }
     }
+
+    // Link Goal Dialog
+    if (showLinkGoalDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!linkingGoal) showLinkGoalDialog = false },
+            containerColor = DatilyColors.Surface,
+            title = { Text("Enlazar objetivo", color = DatilyColors.TextPrimary, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (availableGoals.isEmpty()) {
+                        Text("No tienes objetivos disponibles para enlazar.", color = DatilyColors.TextMuted, fontSize = 13.sp)
+                    } else {
+                        availableGoals.forEach { item ->
+                            val selected = selectedGoalId == item.goal.id
+                            Surface(
+                                modifier = Modifier.fillMaxWidth().clickable { selectedGoalId = item.goal.id },
+                                color = if (selected) DatilyColors.AccentBlue.copy(alpha = 0.2f) else DatilyColors.SurfaceElevated,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, if (selected) DatilyColors.AccentBlue else DatilyColors.Border)
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Text(item.goal.name, color = DatilyColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                    Text(
+                                        "${DatilyFormatters.formatDistanceKm(item.goal.distanceMeters)} · ${DatilyFormatters.formatFullDate(item.goal.raceDate)} · ${DatilyFormatters.formatDuration(item.goal.targetTimeSeconds)}",
+                                        color = DatilyColors.TextMuted,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (goalError != null) {
+                        Text(goalError!!, color = DatilyColors.AccentRed, fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                if (availableGoals.isEmpty()) {
+                    Button(onClick = {
+                        showLinkGoalDialog = false
+                        onNavigateToGoals()
+                    }) {
+                        Text("Ir a Objetivos →")
+                    }
+                } else {
+                    Button(
+                        enabled = !linkingGoal && selectedGoalId.isNotBlank(),
+                        onClick = {
+                            scope.launch {
+                                linkingGoal = true
+                                goalError = null
+                                runCatching { onLinkGoal(selectedGoalId, activityId) }
+                                    .onSuccess { showLinkGoalDialog = false }
+                                    .onFailure { goalError = it.message ?: "No se pudo enlazar" }
+                                linkingGoal = false
+                            }
+                        }
+                    ) {
+                        Text(if (linkingGoal) "Enlazando..." else "Enlazar")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !linkingGoal, onClick = { showLinkGoalDialog = false }) {
+                    Text("Cancelar", color = DatilyColors.TextMuted)
+                }
+            }
+        )
+    }
+
+    // Unlink Goal Confirm Dialog
+    if (showUnlinkGoalDialog) {
+        val names = linkedGoals.joinToString(", ") { it.goal.name }
+        ConfirmActionDialog(
+            title = "Desenlazar objetivo",
+            message = "¿Seguro que quieres desenlazar esta actividad del objetivo \"$names\"?",
+            confirmLabel = "Desenlazar",
+            busy = linkingGoal,
+            onConfirm = {
+                scope.launch {
+                    linkingGoal = true
+                    goalError = null
+                    runCatching {
+                        linkedGoals.forEach { onUnlinkGoal(it.goal.id) }
+                    }
+                    linkingGoal = false
+                    showUnlinkGoalDialog = false
+                }
+            },
+            onDismiss = { showUnlinkGoalDialog = false }
+        )
+    }
+
+    // Link PR Dialog
+    if (showLinkPrDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!linkingPr) showLinkPrDialog = false },
+            containerColor = DatilyColors.Surface,
+            title = { Text("Enlazar mejor tiempo", color = DatilyColors.TextPrimary, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    availablePrDistances.forEach { dist ->
+                        val selected = selectedPrKey == dist.key
+                        val existing = prByKey[dist.key]
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().clickable { selectedPrKey = dist.key },
+                            color = if (selected) DatilyColors.AccentBlue.copy(alpha = 0.2f) else DatilyColors.SurfaceElevated,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, if (selected) DatilyColors.AccentBlue else DatilyColors.Border)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(dist.label, color = DatilyColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                Text(
+                                    text = existing?.let { "Actual: ${DatilyFormatters.formatDuration(it.timeSeconds)}" } ?: "Sin marca",
+                                    color = DatilyColors.TextMuted,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    }
+                    if (prError != null) {
+                        Text(prError!!, color = DatilyColors.AccentRed, fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !linkingPr && selectedPrKey.isNotBlank(),
+                    onClick = {
+                        scope.launch {
+                            linkingPr = true
+                            prError = null
+                            runCatching { onUpsertPr(selectedPrKey, UpsertPersonalRecordPayload(activityId = activityId)) }
+                                .onSuccess { showLinkPrDialog = false }
+                                .onFailure { prError = it.message ?: "No se pudo enlazar" }
+                            linkingPr = false
+                        }
+                    }
+                ) {
+                    Text(if (linkingPr) "Enlazando..." else "Enlazar")
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !linkingPr, onClick = { showLinkPrDialog = false }) {
+                    Text("Cancelar", color = DatilyColors.TextMuted)
+                }
+            }
+        )
+    }
+
+    // Unlink PR Confirm Dialog
+    if (showUnlinkPrDialog) {
+        val labels = linkedPrs.joinToString(", ") { pr ->
+            DatilyFormatters.PR_DISTANCES.firstOrNull { it.key == pr.distanceKey }?.label ?: pr.distanceKey
+        }
+        ConfirmActionDialog(
+            title = "Desenlazar mejor tiempo",
+            message = "¿Seguro que quieres desenlazar esta actividad de tu mejor tiempo en $labels? Se eliminará la marca asociada.",
+            confirmLabel = "Desenlazar",
+            busy = linkingPr,
+            onConfirm = {
+                scope.launch {
+                    linkingPr = true
+                    prError = null
+                    runCatching {
+                        linkedPrs.forEach { onDeletePr(it.distanceKey) }
+                    }
+                    linkingPr = false
+                    showUnlinkPrDialog = false
+                }
+            },
+            onDismiss = { showUnlinkPrDialog = false }
+        )
+    }
 }
 
 private fun downsampleStreams(streams: ActivityStreams?, maxPoints: Int): List<StreamChartPoint> {
@@ -472,27 +637,13 @@ private fun downsampleStreams(streams: ActivityStreams?, maxPoints: Int): List<S
 private fun workoutQualityTag(detail: ActivityDetailResponse, hrProfile: AthleteHeartRateProfile?): String {
     val act = detail.activity
     val distKm = act.distanceMeters / 1000.0
-    val parts = mutableListOf<String>()
 
     if (hrProfile?.zone2Floor != null && hrProfile.zone3Floor != null && act.avgHr != null) {
-        when {
-            act.avgHr < hrProfile.zone3Floor -> parts.add("Rodaje aeróbico")
-            hrProfile.zone4Floor != null && act.avgHr < hrProfile.zone4Floor -> parts.add("Ritmo tempo / Z3")
-            else -> parts.add("Esfuerzo intenso / umbral")
-        }
-    } else if (distKm >= 18.0) {
-        parts.add("Tirada larga")
-    } else {
-        parts.add("Sesión de carrera")
-    }
-
-    if (act.aerobicDecouplingPct != null && distKm >= 8.0) {
-        val dec = String.format(Locale.US, "%.1f%%", act.aerobicDecouplingPct)
-        when {
-            act.aerobicDecouplingPct <= 5.0 -> parts.add("deriva controlada ($dec)")
-            act.aerobicDecouplingPct <= 8.0 -> parts.add("deriva moderada ($dec)")
-            else -> parts.add("deriva alta ($dec)")
+        return when {
+            act.avgHr < hrProfile.zone3Floor -> "Rodaje aeróbico"
+            hrProfile.zone4Floor != null && act.avgHr < hrProfile.zone4Floor -> "Ritmo tempo / Z3"
+            else -> "Esfuerzo intenso / umbral"
         }
     }
-    return parts.joinToString(" · ")
+    return if (distKm >= 18.0) "Tirada larga" else "Sesión de carrera"
 }
