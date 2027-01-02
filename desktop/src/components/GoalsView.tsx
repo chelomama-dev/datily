@@ -1,6 +1,5 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useState } from "react";
 import {
-  ActivitySummary,
   PersonalRecordDistanceKey,
   PersonalRecordSummary,
   RaceGoalProgress,
@@ -8,7 +7,6 @@ import {
   createRaceGoal,
   deletePersonalRecord,
   deleteRaceGoal,
-  fetchActivities,
   formatDistanceKm,
   formatDuration,
   formatPace,
@@ -27,13 +25,14 @@ interface GoalsViewProps {
   onRefreshGoals: () => Promise<void>;
   onRefreshPersonalRecords: () => Promise<void>;
   onOpenActivity: (activityId: string) => void;
+  onNavigateToActivities: () => void;
 }
 
-export const PR_DISTANCES: { key: PersonalRecordDistanceKey; label: string; subtitle: string; meters: number }[] = [
-  { key: "5k", label: "5K", subtitle: "5 km", meters: 5000 },
-  { key: "10k", label: "10K", subtitle: "10 km", meters: 10000 },
-  { key: "21k", label: "21K", subtitle: "Media Maratón", meters: 21097.5 },
-  { key: "42k", label: "42K", subtitle: "Maratón", meters: 42195 }
+export const PR_DISTANCES: { key: PersonalRecordDistanceKey; label: string; meters: number }[] = [
+  { key: "5k", label: "5 km", meters: 5000 },
+  { key: "10k", label: "10 km", meters: 10000 },
+  { key: "21k", label: "21 km", meters: 21097.5 },
+  { key: "42k", label: "42 km", meters: 42195 }
 ];
 
 function parseDecimalKm(input: string): number | null {
@@ -60,7 +59,8 @@ export function GoalsView({
   personalRecords,
   onRefreshGoals,
   onRefreshPersonalRecords,
-  onOpenActivity
+  onOpenActivity,
+  onNavigateToActivities
 }: GoalsViewProps) {
   // Race Goal dialog state
   const [goalDialogOpen, setGoalDialogOpen] = useState(false);
@@ -81,44 +81,15 @@ export function GoalsView({
 
   // Personal Record dialog state
   const [prDialogDistance, setPrDialogDistance] = useState<(typeof PR_DISTANCES)[number] | null>(null);
-  const [prMode, setPrMode] = useState<"manual" | "activity">("manual");
   const [prTimeText, setPrTimeText] = useState("");
   const [prDate, setPrDate] = useState("");
   const [prNotes, setPrNotes] = useState("");
-  const [prSelectedActivityId, setPrSelectedActivityId] = useState<string>("");
-  const [prActivitySearch, setPrActivitySearch] = useState("");
-  const [prActivityOptions, setPrActivityOptions] = useState<ActivitySummary[]>([]);
-  const [prLoadingActivities, setPrLoadingActivities] = useState(false);
   const [prError, setPrError] = useState("");
   const [savingPr, setSavingPr] = useState(false);
   const [prToDelete, setPrToDelete] = useState<{ key: PersonalRecordDistanceKey; label: string } | null>(null);
   const [deletingPr, setDeletingPr] = useState(false);
 
   const prByKey = new Map(personalRecords.map((pr) => [pr.distanceKey, pr]));
-
-  useEffect(() => {
-    if (!prDialogDistance || prMode !== "activity") return;
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      setPrLoadingActivities(true);
-      fetchActivities({ search: prActivitySearch.trim() || undefined, limit: 25 })
-        .then((res) => {
-          if (cancelled) return;
-          setPrActivityOptions(res.items);
-        })
-        .catch(() => {
-          if (!cancelled) setPrActivityOptions([]);
-        })
-        .finally(() => {
-          if (!cancelled) setPrLoadingActivities(false);
-        });
-    }, 200);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [prDialogDistance, prMode, prActivitySearch]);
 
   function closeGoalDialog() {
     setGoalDialogOpen(false);
@@ -232,12 +203,9 @@ export function GoalsView({
   function openPrDialog(dist: (typeof PR_DISTANCES)[number]) {
     const existing = prByKey.get(dist.key);
     setPrDialogDistance(dist);
-    setPrMode(existing?.activityId ? "activity" : "manual");
     setPrTimeText(existing ? formatDuration(existing.timeSeconds) : "");
     setPrDate(existing?.recordedDate ?? "");
     setPrNotes(existing?.notes ?? "");
-    setPrSelectedActivityId(existing?.activityId ?? "");
-    setPrActivitySearch("");
     setPrError("");
   }
 
@@ -251,35 +219,20 @@ export function GoalsView({
     if (!prDialogDistance) return;
     setPrError("");
 
-    if (prMode === "activity") {
-      if (!prSelectedActivityId) {
-        setPrError("Selecciona una actividad para enlazar.");
-        return;
-      }
-    } else {
-      const secs = parseTimeToSeconds(prTimeText);
-      if (!secs || secs <= 0) {
-        setPrError("Introduce un tiempo válido en formato mm:ss o hh:mm:ss.");
-        return;
-      }
+    const secs = parseTimeToSeconds(prTimeText);
+    if (!secs || secs <= 0) {
+      setPrError("Introduce un tiempo válido en formato mm:ss o hh:mm:ss.");
+      return;
     }
 
     setSavingPr(true);
     try {
-      if (prMode === "activity") {
-        await upsertPersonalRecord(prDialogDistance.key, {
-          activityId: prSelectedActivityId,
-          notes: prNotes.trim() || null
-        });
-      } else {
-        const secs = parseTimeToSeconds(prTimeText)!;
-        await upsertPersonalRecord(prDialogDistance.key, {
-          timeSeconds: secs,
-          recordedDate: prDate || null,
-          activityId: null,
-          notes: prNotes.trim() || null
-        });
-      }
+      await upsertPersonalRecord(prDialogDistance.key, {
+        timeSeconds: secs,
+        recordedDate: prDate || null,
+        activityId: null,
+        notes: prNotes.trim() || null
+      });
       closePrDialog();
       await onRefreshPersonalRecords();
     } catch (err) {
@@ -311,31 +264,25 @@ export function GoalsView({
           <div>
             <h2>Mejores tiempos</h2>
             <p className="muted">
-              Registra tus marcas personales en 5K, 10K, 21K y 42K manualmente o enlazándolas a una actividad.
+              Registra tus marcas personales en 5 km, 10 km, 21 km y 42 km. Para enlazar una carrera, ábrela en{" "}
+              <strong>Actividades</strong>.
             </p>
           </div>
+          <button className="btn-secondary" onClick={onNavigateToActivities}>
+            Enlazar actividad →
+          </button>
         </div>
 
         <div className="pr-grid">
           {PR_DISTANCES.map((dist) => {
             const pr = prByKey.get(dist.key);
             const pace = pr ? computePaceForDistance(pr.timeSeconds, dist.meters) : null;
-            const isLinked = Boolean(pr?.linkedActivity);
+            const linked = pr?.linkedActivity ?? null;
 
             return (
               <div key={dist.key} className="pr-card">
                 <div className="pr-card-head">
-                  <div>
-                    <div className="row-gap">
-                      <h3>{dist.label}</h3>
-                      {pr && (
-                        <span className={`pill ${isLinked ? "good" : "neutral"}`}>
-                          {isLinked ? "Enlazada" : "Manual"}
-                        </span>
-                      )}
-                    </div>
-                    <span className="kpi-sub">{dist.subtitle}</span>
-                  </div>
+                  <h3>{dist.label}</h3>
                   <div className="goal-card-actions">
                     <button className="btn-ghost" onClick={() => openPrDialog(dist)}>
                       {pr ? "Editar" : "+ Añadir"}
@@ -360,17 +307,18 @@ export function GoalsView({
                         ? ` · ${new Date(pr.recordedDate + "T00:00:00").toLocaleDateString()}`
                         : ""}
                     </span>
-                    {pr.linkedActivity && (
-                      <button
-                        type="button"
-                        className="pr-activity-link"
-                        onClick={() => onOpenActivity(pr.linkedActivity!.id)}
-                      >
-                        <span>{pr.linkedActivity.name}</span>
-                        <span>→</span>
-                      </button>
-                    )}
                     {pr.notes && <span className="kpi-sub">{pr.notes}</span>}
+                    {linked && (
+                      <div className="card-cta-row">
+                        <button
+                          type="button"
+                          className="btn-link-activity"
+                          onClick={() => onOpenActivity(linked.id)}
+                        >
+                          Ver carrera →
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <p className="muted">Sin marca registrada</p>
@@ -419,7 +367,6 @@ export function GoalsView({
                       <div className="row-gap">
                         <h3>{item.goal.name}</h3>
                         {item.goal.isPrimary && <span className="pill good">Principal</span>}
-                        {isLinked && <span className="pill neutral">Enlazado</span>}
                       </div>
                       <p className="muted">
                         {formatDistanceKm(item.goal.distanceMeters)} ·{" "}
@@ -469,23 +416,6 @@ export function GoalsView({
 
                   {linked ? (
                     <>
-                      <button
-                        type="button"
-                        className="linked-activity-banner"
-                        onClick={() => onOpenActivity(linked.id)}
-                      >
-                        <div>
-                          <span className="kpi-label">Actividad enlazada</span>
-                          <strong>{linked.name}</strong>
-                          <span className="kpi-sub">
-                            {new Date(linked.startedAt).toLocaleDateString()} ·{" "}
-                            {formatDistanceKm(linked.distanceMeters)} GPS
-                            {linked.avgHr ? ` · ${linked.avgHr} bpm` : ""}
-                          </span>
-                        </div>
-                        <span className="linked-activity-cta">Ver carrera →</span>
-                      </button>
-
                       <div className="goal-compare-grid">
                         <div className="compare-tile">
                           <span className="kpi-label">Tiempo objetivo</span>
@@ -517,6 +447,16 @@ export function GoalsView({
                             {formatPace(item.targetPaceSecPerKm)} vs {formatPace(actualPaceForGoal)}
                           </span>
                         </div>
+                      </div>
+
+                      <div className="card-cta-row">
+                        <button
+                          type="button"
+                          className="btn-link-activity"
+                          onClick={() => onOpenActivity(linked.id)}
+                        >
+                          Ver carrera →
+                        </button>
                       </div>
                     </>
                   ) : (
@@ -643,92 +583,32 @@ export function GoalsView({
       <ModalDialog
         open={prDialogDistance !== null}
         title={prDialogDistance ? `Mejor tiempo en ${prDialogDistance.label}` : "Mejor tiempo"}
-        subtitle={prDialogDistance ? `${prDialogDistance.subtitle} (${formatDistanceKm(prDialogDistance.meters)})` : undefined}
+        subtitle="Introduce tu tiempo manualmente o enlaza una carrera desde Actividades."
         busy={savingPr}
         onClose={closePrDialog}
       >
         <form className="modal-form" onSubmit={handleSavePr}>
-          <div className="segmented" role="group" aria-label="Modo de registro">
-            <button
-              type="button"
-              className={prMode === "manual" ? "seg-btn active" : "seg-btn"}
-              onClick={() => setPrMode("manual")}
-            >
-              Tiempo manual
-            </button>
-            <button
-              type="button"
-              className={prMode === "activity" ? "seg-btn active" : "seg-btn"}
-              onClick={() => setPrMode("activity")}
-            >
-              Enlazar actividad
-            </button>
+          <div className="form-grid">
+            <label>
+              <span>Tiempo (mm:ss o hh:mm:ss)</span>
+              <input
+                className="input"
+                placeholder={prDialogDistance?.key === "42k" ? "2:45:00" : "35:00"}
+                value={prTimeText}
+                onChange={(e) => setPrTimeText(e.target.value)}
+                required
+              />
+            </label>
+            <label>
+              <span>Fecha (opcional)</span>
+              <input
+                type="date"
+                className="input"
+                value={prDate}
+                onChange={(e) => setPrDate(e.target.value)}
+              />
+            </label>
           </div>
-
-          {prMode === "manual" ? (
-            <div className="form-grid">
-              <label>
-                <span>Tiempo (mm:ss o hh:mm:ss)</span>
-                <input
-                  className="input"
-                  placeholder={prDialogDistance?.key === "42k" ? "2:45:00" : "35:00"}
-                  value={prTimeText}
-                  onChange={(e) => setPrTimeText(e.target.value)}
-                  required
-                />
-              </label>
-              <label>
-                <span>Fecha (opcional)</span>
-                <input
-                  type="date"
-                  className="input"
-                  value={prDate}
-                  onChange={(e) => setPrDate(e.target.value)}
-                />
-              </label>
-            </div>
-          ) : (
-            <div className="stack-sm">
-              <label className="form-notes-field">
-                <span>Buscar actividad</span>
-                <input
-                  type="search"
-                  className="input"
-                  placeholder="Filtra por nombre de carrera..."
-                  value={prActivitySearch}
-                  onChange={(e) => setPrActivitySearch(e.target.value)}
-                />
-              </label>
-              <div className="activity-picker-list">
-                {prLoadingActivities ? (
-                  <p className="muted">Cargando actividades...</p>
-                ) : prActivityOptions.length === 0 ? (
-                  <p className="muted">No se encontraron actividades.</p>
-                ) : (
-                  prActivityOptions.map((act) => {
-                    const selected = prSelectedActivityId === act.id;
-                    return (
-                      <button
-                        key={act.id}
-                        type="button"
-                        className={selected ? "activity-picker-item selected" : "activity-picker-item"}
-                        onClick={() => setPrSelectedActivityId(act.id)}
-                      >
-                        <div>
-                          <strong>{act.name}</strong>
-                          <span className="kpi-sub">
-                            {new Date(act.startedAt).toLocaleDateString()} · {formatDistanceKm(act.distanceMeters)}
-                          </span>
-                        </div>
-                        <strong>{formatDuration(act.movingSeconds)}</strong>
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-              <p className="muted">El tiempo y la fecha se tomarán automáticamente de la actividad enlazada.</p>
-            </div>
-          )}
 
           <label className="form-notes-field">
             <span>Notas (opcional)</span>
@@ -742,13 +622,26 @@ export function GoalsView({
 
           {prError && <p className="text-warn">{prError}</p>}
 
-          <div className="modal-actions">
-            <button type="button" className="btn-secondary" onClick={closePrDialog} disabled={savingPr}>
-              Cancelar
+          <div className="modal-actions modal-actions-split">
+            <button
+              type="button"
+              className="btn-ghost"
+              disabled={savingPr}
+              onClick={() => {
+                closePrDialog();
+                onNavigateToActivities();
+              }}
+            >
+              Enlazar actividad →
             </button>
-            <button type="submit" className="btn-primary" disabled={savingPr}>
-              {savingPr ? "Guardando..." : "Guardar marca"}
-            </button>
+            <div className="row-gap">
+              <button type="button" className="btn-secondary" onClick={closePrDialog} disabled={savingPr}>
+                Cancelar
+              </button>
+              <button type="submit" className="btn-primary" disabled={savingPr}>
+                {savingPr ? "Guardando..." : "Guardar marca"}
+              </button>
+            </div>
           </div>
         </form>
       </ModalDialog>

@@ -358,6 +358,12 @@ button:disabled {
   border-color: #92400e;
 }
 
+.pill.accent {
+  background: #331221;
+  color: #f0cca3;
+  border-color: #8e2447;
+}
+
 .row-gap {
   display: flex;
   align-items: center;
@@ -542,6 +548,35 @@ button:disabled {
 
 .table-wrap {
   overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #4a2837 transparent;
+}
+
+.table-wrap::-webkit-scrollbar,
+.activities-table-wrap::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.table-wrap::-webkit-scrollbar-track,
+.activities-table-wrap::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.table-wrap::-webkit-scrollbar-thumb,
+.activities-table-wrap::-webkit-scrollbar-thumb {
+  background: #4a2837;
+  border-radius: 999px;
+}
+
+.table-wrap::-webkit-scrollbar-thumb:hover,
+.activities-table-wrap::-webkit-scrollbar-thumb:hover {
+  background: #743a52;
+}
+
+.table-wrap::-webkit-scrollbar-corner,
+.activities-table-wrap::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 .activities-card {
@@ -692,6 +727,15 @@ button:disabled {
   margin-top: 16px;
 }
 
+.detail-nav-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
 .detail-top {
   display: flex;
   justify-content: space-between;
@@ -701,8 +745,15 @@ button:disabled {
   margin-bottom: 16px;
 }
 
+.detail-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .detail-title {
-  margin: 6px 0 0 !important;
+  margin: 0 !important;
   font-size: 1.35rem !important;
 }
 
@@ -902,23 +953,28 @@ button:disabled {
   flex-shrink: 0;
 }
 
-.linked-activity-banner {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: #1e1116;
-  border: 1px solid #4d172e;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
+.card-cta-row {
+  margin-top: auto;
+  padding-top: 4px;
 }
 
-.linked-activity-banner:hover {
+.btn-link-activity {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 7px;
+  background: #24141b;
+  border: 1px solid #4a2837;
+  color: #f0cca3;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.btn-link-activity:hover {
+  background: #2e1822;
   border-color: #a82d56;
 }
 
@@ -927,28 +983,6 @@ button:disabled {
   font-weight: 600;
   color: #f0cca3;
   white-space: nowrap;
-}
-
-.goal-link-panel {
-  background: #1a0e13;
-  border: 1px solid #2a1720;
-  border-radius: 10px;
-  padding: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.goal-link-bar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.goal-select {
-  flex: 1;
-  min-width: 240px;
 }
 
 .modal-backdrop {
@@ -990,6 +1024,12 @@ button:disabled {
   justify-content: flex-end;
   gap: 10px;
   margin-top: 6px;
+}
+
+.modal-actions-split {
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
 }
 
 .modal-card-wide {
@@ -1081,69 +1121,12 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  flex: 1;
 }
 
 .pr-time {
   font-size: 1.45rem;
   letter-spacing: -0.02em;
-}
-
-.pr-activity-link {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 6px 10px;
-  border-radius: 7px;
-  background: #1e1116;
-  border: 1px solid #4d172e;
-  color: #f0cca3;
-  font-size: 0.8rem;
-  font-weight: 600;
-  cursor: pointer;
-  text-align: left;
-}
-
-.pr-activity-link:hover {
-  border-color: #a82d56;
-}
-
-.activity-picker-list {
-  max-height: 220px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 6px;
-  background: #140b0e;
-  border: 1px solid #2a1720;
-  border-radius: 8px;
-}
-
-.activity-picker-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 8px 10px;
-  border-radius: 7px;
-  background: #1a0e13;
-  border: 1px solid #2a1720;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.activity-picker-item:hover {
-  border-color: #5e3345;
-}
-
-.activity-picker-item.selected {
-  border-color: #8e2447;
-  background: #331221;
 }
 
 .health-grid {
@@ -1200,12 +1183,6 @@ button:disabled {
 .pr-mini-time {
   font-size: 1.2rem;
   letter-spacing: -0.02em;
-}
-
-.pr-mini-act {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .hr-thresholds-list {

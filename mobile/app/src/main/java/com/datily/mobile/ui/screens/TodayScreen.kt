@@ -367,7 +367,7 @@ fun TodayScreen(
             DatilyCard {
                 SectionHeader(
                     title = "Mejores tiempos",
-                    subtitle = "Tus marcas en 5K, 10K, 21K y 42K.",
+                    subtitle = "Tus marcas en 5 km, 10 km, 21 km y 42 km.",
                     action = {
                         TextButton(onClick = { onNavigate(MainTab.GOALS) }) {
                             Text("Gestionar →", color = DatilyColors.AccentBlue, fontSize = 12.sp)
